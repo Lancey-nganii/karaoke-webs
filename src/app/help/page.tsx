@@ -3,82 +3,65 @@ import { LegalShell } from "@/components/LegalShell";
 
 export const metadata: Metadata = {
   title: "Help — VideOK",
-  description: "How VideOK karaoke search, YouTube link checks, and local mic scoring work.",
+  description: "How to search karaoke songs, use private invite-link rooms, and get your score.",
 };
 
 export default function HelpPage() {
   return (
     <LegalShell>
-      <h1>Help &amp; Quick Guide</h1>
+      <h1>Help</h1>
       <p>
-        VideOK is a simple, low-glare karaoke web app. Search by song title or
-        artist name, paste a YouTube karaoke link, and sing with optional
-        local microphone scoring.
+        Search any song or artist, play the karaoke video, and get a score out
+        of 100 at the end.
       </p>
 
       <section className="doc-panel">
-        <h2>Finding karaoke songs</h2>
+        <h2>Searching &amp; YouTube links</h2>
         <ul>
           <li>
-            <strong>Instant local book:</strong> Typing in the search bar filters
-            your loaded karaoke book immediately without using any API quota.
+            Type a song title or artist name and press <strong>Search</strong>.
+            Only karaoke videos are shown.
           </li>
           <li>
-            <strong>YouTube karaoke search:</strong> Press <strong>Enter</strong>{" "}
-            or click <strong>Search YouTube</strong> to look up OPM and
-            international karaoke videos. Only videos that pass the karaoke-only
-            filter (embeddable, 1:15–10:00, not music videos or plain lyric
-            videos) will appear.
-          </li>
-          <li>
-            <strong>Pasting a YouTube link:</strong> Paste any standard YouTube
-            watch or <code>youtu.be</code> link and click{" "}
-            <strong>Check Link</strong>. If the video is not detected as an
-            embeddable karaoke video, nothing is added or loaded.
+            You can also paste a YouTube link and tap <strong>Add Link</strong>.
+            Regular music videos, lyric videos with vocals, and Shorts are
+            filtered out automatically.
           </li>
         </ul>
       </section>
 
       <section className="doc-panel">
-        <h2>How the 0–100 score works</h2>
-        <p>
-          Every scored take shows <strong>&ldquo;Based on steady notes and clear vocal input.&rdquo;</strong>{" "}
-          Your score is calculated 100% locally in your browser from two parts:
-        </p>
+        <h2>Private Rooms</h2>
         <ul>
           <li>
-            <strong>Note steadiness (60%):</strong> Measures how steadily you
-            hold notes within each sung phrase while allowing natural vibrato and
-            note changes.
+            Click <strong>Private Room</strong> to create a room, then copy the
+            invite link and send it to friends.
           </li>
           <li>
-            <strong>Tone clarity (40%):</strong> Measures how cleanly the pitch
-            detector tracks your voice across several phrases. Singing louder or
-            picking a longer song does not award extra points.
+            Only people with your invite link can enter. Friends can search and
+            add songs to Up Next from their phones while the karaoke video plays
+            on your screen.
           </li>
           <li>
-            <strong>What it does not measure:</strong> VideOK does not compare
-            your voice to the song&apos;s reference melody, lyrics, or timing.
+            Use <strong>Manage</strong> anytime to lock the room, refresh the
+            invite link, or remove a guest.
           </li>
         </ul>
       </section>
 
       <section className="doc-panel">
-        <h2>Microphone tips</h2>
+        <h2>How scoring works</h2>
         <ul>
           <li>
-            <strong>Use headphones when possible:</strong> Speaker music picked
-            up by your mic can affect pitch clarity.
+            Choose <strong>Sing with Mic</strong> to score your singing locally
+            out of 100 based on steady notes and clear vocal input.
           </li>
           <li>
-            <strong>If mic permission is blocked:</strong> Choose{" "}
-            <strong>Play without scoring</strong> anytime — videos play normally
-            without microphone access.
+            Use headphones if speaker music bleeds into your microphone.
           </li>
           <li>
-            <strong>Keyboard shortcuts:</strong> Press <code>/</code> to jump to
-            search, <code>Space</code> to play/pause, <code>F</code> to expand
-            Full Stage, and <code>Esc</code> to return.
+            Choose <strong>Just Play</strong> anytime if you prefer to sing
+            without scoring.
           </li>
         </ul>
       </section>

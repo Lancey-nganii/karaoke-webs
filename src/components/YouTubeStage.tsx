@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Mic, Play, RefreshCw } from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
 import { formatDuration } from "@/lib/duration";
 import type { MicStatus } from "@/lib/scoring/mic-controller";
 import type { PlayerPlaybackState } from "@/lib/scoring/scorer";
-import type { KaraokeTrack, ScoreResult, ScoringMode } from "@/lib/types";
-import { ScoreCard } from "./ScoreCard";
+import type { KaraokeTrack, ScoringMode } from "@/lib/types";
 import { StageControls } from "./StageControls";
 
 interface YTPlayerInstance {
@@ -33,19 +32,14 @@ interface YTGlobal {
       playerVars?: Record<string, string | number>;
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
-        onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
+        onStateChange?: (event: {
+          data: number;
+          target: YTPlayerInstance;
+        }) => void;
         onError?: (event: { data: number }) => void;
       };
     },
   ) => YTPlayerInstance;
-  PlayerState?: {
-    UNSTARTED: number;
-    ENDED: number;
-    PLAYING: number;
-    PAUSED: number;
-    BUFFERING: number;
-    CUED: number;
-  };
 }
 
 declare global {
@@ -116,6 +110,7 @@ interface YouTubeStageProps {
   attemptId: string;
   volume: number;
   isFullStage: boolean;
+  hidden?: boolean;
   hasChosenMode: boolean;
   scoringMode: ScoringMode;
   micStatus: MicStatus;
@@ -123,11 +118,9 @@ interface YouTubeStageProps {
   micMeterLevel: number;
   micClipped: boolean;
   micCalibrating: boolean;
-  scoreResult: ScoreResult | null;
   hasNextInQueue: boolean;
   hasAlternateVersions: boolean;
   searchQuery: string;
-  stageToggleButtonRef?: RefObject<HTMLButtonElement | null>;
   onStartWithMic: () => void;
   onPlayWithoutScoring: () => void;
   onMicCheck: () => void;
@@ -135,9 +128,6 @@ interface YouTubeStageProps {
   onToggleFullStage: () => void;
   onTryAnotherVersion: () => void;
   onNextInQueue: () => void;
-  onSingAgain: () => void;
-  onFindAnother: () => void;
-  onFinishSampleMicTest: () => void;
   onPlaybackTick: (
     attemptId: string,
     videoId: string,
@@ -154,6 +144,7 @@ export function YouTubeStage({
   attemptId,
   volume,
   isFullStage,
+  hidden = false,
   hasChosenMode,
   scoringMode,
   micStatus,
@@ -161,7 +152,6 @@ export function YouTubeStage({
   micMeterLevel,
   micClipped,
   micCalibrating,
-  scoreResult,
   hasNextInQueue,
   hasAlternateVersions,
   searchQuery,
@@ -172,9 +162,6 @@ export function YouTubeStage({
   onToggleFullStage,
   onTryAnotherVersion,
   onNextInQueue,
-  onSingAgain,
-  onFindAnother,
-  onFinishSampleMicTest,
   onPlaybackTick,
   onVideoEnded,
   onPlayerBroken,
@@ -191,7 +178,6 @@ export function YouTubeStage({
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
-  const [sampleElapsedSec, setSampleElapsedSec] = useState(0);
 
   const attemptRef = useRef(attemptId);
   attemptRef.current = attemptId;
@@ -206,18 +192,15 @@ export function YouTubeStage({
   });
   callbacksRef.current = { onPlaybackTick, onVideoEnded, onPlayerBroken };
 
-  // Reset stage UI state whenever a new attempt begins.
   useEffect(() => {
     setPlayerError(null);
     setAutoplayBlocked(false);
     setCurrentTimeSec(0);
-    setSampleElapsedSec(0);
     setPlaybackState("unstarted");
   }, [attemptId]);
 
-  // Mount or cue the single persistent YouTube IFrame player only for verified tracks.
   useEffect(() => {
-    if (!track || track.status !== "verified") {
+    if (!track) {
       if (playerRef.current) {
         try {
           playerRef.current.stopVideo();
@@ -278,7 +261,7 @@ export function YouTubeStage({
                   setPlayerError(null);
                 }
                 const activeTrack = trackRef.current;
-                if (activeTrack && activeTrack.status === "verified") {
+                if (activeTrack) {
                   let t = 0;
                   try {
                     t = target.getCurrentTime() || 0;
@@ -299,7 +282,7 @@ export function YouTubeStage({
               },
               onError: () => {
                 setPlayerError(
-                  "This karaoke video could not be played here (embedding disabled or unavailable).",
+                  "This karaoke video couldn't play here. Try another version or open it on YouTube.",
                 );
                 callbacksRef.current.onPlayerBroken();
               },
@@ -310,14 +293,14 @@ export function YouTubeStage({
           try {
             playerRef.current.cueVideoById(targetVideoId);
           } catch {
-            // Ignore cue errors before player ready.
+            // Ignore cue errors before ready.
           }
         }
       })
       .catch(() => {
         if (!cancelled) {
           setPlayerError(
-            "Unable to load the YouTube player right now. Check your network connection or try opening on YouTube.",
+            "Unable to load the video player right now. Check your connection.",
           );
           callbacksRef.current.onPlayerBroken();
         }
@@ -328,7 +311,6 @@ export function YouTubeStage({
     };
   }, [track]);
 
-  // Keep YouTube player volume synced with user preference.
   useEffect(() => {
     if (playerRef.current) {
       try {
@@ -339,9 +321,8 @@ export function YouTubeStage({
     }
   }, [volume]);
 
-  // Trigger playback when user explicitly picks Start with mic / Play without scoring.
   useEffect(() => {
-    if (!track || track.status !== "verified" || !hasChosenMode || !playerReady) {
+    if (!track || !hasChosenMode || !playerReady) {
       return;
     }
     const player = playerRef.current;
@@ -370,13 +351,8 @@ export function YouTubeStage({
     return () => window.clearTimeout(checkTimer);
   }, [track, attemptId, hasChosenMode, playerReady]);
 
-  // Poll YouTube playback clock while playing to feed scorer frames smoothly.
   useEffect(() => {
-    if (
-      !track ||
-      track.status !== "verified" ||
-      playbackState !== "playing"
-    ) {
+    if (!track || playbackState !== "playing") {
       return;
     }
     const timer = window.setInterval(() => {
@@ -394,39 +370,12 @@ export function YouTubeStage({
           "playing",
         );
       } catch {
-        // Ignore transient player polling errors.
+        // Ignore polling errors.
       }
     }, 100);
     return () => window.clearInterval(timer);
   }, [track, playbackState]);
 
-  // Sample track local practice timer so users can test mic scoring without a YouTube key.
-  useEffect(() => {
-    if (
-      !track ||
-      track.status !== "sample" ||
-      !hasChosenMode ||
-      scoreResult !== null
-    ) {
-      return;
-    }
-    const startMs = performance.now();
-    const timer = window.setInterval(() => {
-      const elapsed = (performance.now() - startMs) / 1000;
-      setSampleElapsedSec(elapsed);
-      setCurrentTimeSec(elapsed);
-      setPlaybackState("playing");
-      callbacksRef.current.onPlaybackTick(
-        attemptRef.current,
-        track.videoId,
-        elapsed,
-        "playing",
-      );
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [track, hasChosenMode, scoreResult]);
-
-  // Cleanup player on full unmount.
   useEffect(() => {
     return () => {
       if (playerRef.current) {
@@ -443,7 +392,7 @@ export function YouTubeStage({
 
   const handleTogglePlayPause = () => {
     const player = playerRef.current;
-    if (!player || !track || track.status !== "verified") {
+    if (!player || !track) {
       return;
     }
     try {
@@ -483,56 +432,36 @@ export function YouTubeStage({
   };
 
   const isPlaying = playbackState === "playing";
-  const showYouTubeLayer = track?.status === "verified" && !playerError;
+  const showYouTubeLayer = Boolean(track && !playerError);
 
   return (
     <section
       ref={stageContainerRef}
-      className={`stage-frame ${isFullStage ? "stage-frame--full" : ""}`}
+      className={`stage-frame ${isFullStage ? "stage-frame--full" : ""} ${
+        !track || hidden ? "stage-frame--collapsed" : ""
+      }`}
       aria-label="Karaoke stage"
     >
-      <div className="stage-header">
-        <div className="stage-title-group">
-          {track ? (
-            <>
-              <h2 className="stage-song-title">{track.title}</h2>
-              <p className="stage-song-sub tabular">
-                {track.artist} · {track.channelTitle} ·{" "}
-                {formatDuration(currentTimeSec)} /{" "}
-                {formatDuration(track.durationSec)}
-              </p>
-            </>
-          ) : (
-            <>
-              <h2 className="stage-song-title">Ready to sing</h2>
-              <p className="stage-song-sub">
-                Pick a karaoke track below, search by title or artist, or paste
-                a YouTube karaoke link.
-              </p>
-            </>
-          )}
-        </div>
+      {track && !hidden && (
+        <div className="stage-header">
+          <div className="stage-title-group">
+            <h2 className="stage-song-title">{track.title}</h2>
+            <p className="stage-song-sub tabular">
+              {track.artist} · {formatDuration(currentTimeSec)} /{" "}
+              {formatDuration(track.durationSec)}
+            </p>
+          </div>
 
-        <div className="stage-status-pills">
-          {micStatus === "active" && (
-            <span className="status-pill status-pill--mic">
-              <span className="mic-dot" aria-hidden="true" />
-              <span>Mic on</span>
-            </span>
-          )}
-          {track && (
-            <span
-              className={`status-pill ${track.status === "verified" ? "status-pill--ready" : ""}`}
-            >
-              {track.status === "sample"
-                ? "Sample entry"
-                : scoringMode === "mic" && hasChosenMode
-                  ? "Mic scoring"
-                  : "Playback ready"}
-            </span>
-          )}
+          <div className="stage-status-pills">
+            {micStatus === "active" && (
+              <span className="status-pill status-pill--mic">
+                <span className="mic-dot" aria-hidden="true" />
+                <span>Mic On</span>
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="player-viewport">
         <div
@@ -544,52 +473,10 @@ export function YouTubeStage({
           }}
         />
 
-        {!track && (
-          <div className="stage-overlay-card">
-            <h3 className="stage-overlay-title">Choose any karaoke track</h3>
-            <p className="stage-overlay-copy">
-              Every song in the book and every YouTube search result is filtered
-              so only karaoke videos appear here.
-            </p>
-          </div>
-        )}
-
-        {track && track.status === "sample" && (
-          <div className="stage-overlay-card">
-            <h3 className="stage-overlay-title">
-              Sample Preview — {track.title}
-            </h3>
-            <p className="stage-overlay-copy">
-              This is a sample catalog entry (no YouTube API key is configured
-              yet). You can still test your microphone and local 0–100 scoring
-              right here, or paste/search real karaoke videos once{" "}
-              <code>YOUTUBE_API_KEY</code> is added.
-            </p>
-            {hasChosenMode && scoringMode === "mic" && !scoreResult && (
-              <div className="btn-row" style={{ marginTop: 4 }}>
-                <span className="status-pill status-pill--mic tabular">
-                  <Mic size={14} aria-hidden="true" />
-                  <span>Recording test take · {formatDuration(sampleElapsedSec)}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={onFinishSampleMicTest}
-                >
-                  Finish &amp; see score
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {track && track.status === "verified" && !hasChosenMode && !playerError && (
+        {track && !hasChosenMode && !playerError && (
           <div className="stage-overlay-card">
             <h3 className="stage-overlay-title">{track.title}</h3>
-            <p className="stage-overlay-copy">
-              Choose <strong>Start with mic</strong> for local 0–100 vocal
-              scoring, or <strong>Play without scoring</strong> to sing freely.
-            </p>
+            <p className="stage-overlay-copy">{track.artist}</p>
             <div className="btn-row">
               <button
                 type="button"
@@ -597,7 +484,7 @@ export function YouTubeStage({
                 onClick={onStartWithMic}
               >
                 <Mic size={16} aria-hidden="true" />
-                <span>Start with mic</span>
+                <span>Sing with Mic</span>
               </button>
               <button
                 type="button"
@@ -605,25 +492,22 @@ export function YouTubeStage({
                 onClick={onPlayWithoutScoring}
               >
                 <Play size={15} aria-hidden="true" />
-                <span>Play without scoring</span>
+                <span>Just Play</span>
               </button>
             </div>
           </div>
         )}
 
-        {track && track.status === "verified" && autoplayBlocked && !playerError && (
+        {track && autoplayBlocked && !playerError && (
           <div className="stage-overlay-card">
-            <h3 className="stage-overlay-title">Tap to start playback</h3>
-            <p className="stage-overlay-copy">
-              Your browser paused autoplay. Tap below to start the karaoke video.
-            </p>
+            <h3 className="stage-overlay-title">Tap to play</h3>
             <button
               type="button"
               className="btn-primary"
               onClick={handleTapToPlay}
             >
               <Play size={16} aria-hidden="true" />
-              <span>Tap to play</span>
+              <span>Play Video</span>
             </button>
           </div>
         )}
@@ -640,7 +524,7 @@ export function YouTubeStage({
                   onClick={onTryAnotherVersion}
                 >
                   <RefreshCw size={15} aria-hidden="true" />
-                  <span>Try another version</span>
+                  <span>Try Another</span>
                 </button>
               )}
               {hasNextInQueue && (
@@ -649,7 +533,7 @@ export function YouTubeStage({
                   className="btn-secondary"
                   onClick={onNextInQueue}
                 >
-                  <span>Next in queue</span>
+                  <span>Next Song</span>
                 </button>
               )}
               <a
@@ -661,14 +545,14 @@ export function YouTubeStage({
                 rel="noopener noreferrer"
               >
                 <ExternalLink size={15} aria-hidden="true" />
-                <span>Find on YouTube</span>
+                <span>Open on YouTube</span>
               </a>
             </div>
           </div>
         )}
       </div>
 
-      {track && (
+      {track && !hidden && (
         <StageControls
           track={track}
           hasChosenMode={hasChosenMode}
@@ -689,16 +573,6 @@ export function YouTubeStage({
           onToggleFullStage={onToggleFullStage}
           onRequestNativeFullscreen={handleRequestFullscreen}
           onNextInQueue={onNextInQueue}
-        />
-      )}
-
-      {scoreResult && (
-        <ScoreCard
-          result={scoreResult}
-          hasNextInQueue={hasNextInQueue}
-          onSingAgain={onSingAgain}
-          onPlayNext={onNextInQueue}
-          onFindAnother={onFindAnother}
         />
       )}
     </section>

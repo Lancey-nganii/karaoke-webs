@@ -82,7 +82,7 @@ export async function GET(request: Request): Promise<NextResponse<SearchApiRespo
           results: [],
           filteredOutCount,
           status: "empty",
-          message: "No karaoke videos found for that search.",
+          message: "No karaoke videos found.",
         },
         {
           status: 200,
@@ -124,8 +124,7 @@ export async function GET(request: Request): Promise<NextResponse<SearchApiRespo
             results: [],
             filteredOutCount: 0,
             status: "api_unconfigured",
-            message:
-              "Live YouTube search is not configured yet. Add YOUTUBE_API_KEY on the server to enable it.",
+            message: "Search is temporarily unavailable.",
           },
           { status: 200, headers: { "Cache-Control": "no-store" } },
         );
@@ -140,8 +139,7 @@ export async function GET(request: Request): Promise<NextResponse<SearchApiRespo
             results: [],
             filteredOutCount: 0,
             status: "quota_exceeded",
-            message:
-              "Daily live YouTube search quota reached. Browse the local catalog or try again after midnight Pacific Time.",
+            message: "Daily search limit reached. Try again later.",
           },
           {
             status: 429,

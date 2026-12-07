@@ -62,7 +62,7 @@ export function StageControls({
   const meterPct = Math.max(4, Math.min(100, Math.round(micMeterLevel * 100)));
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="stage-controls-wrap">
       <div className="stage-actions">
         <div className="btn-row">
           {!hasChosenMode ? (
@@ -73,7 +73,7 @@ export function StageControls({
                 onClick={onStartWithMic}
               >
                 <Mic size={16} aria-hidden="true" />
-                <span>Start with mic</span>
+                <span>Sing with Mic</span>
               </button>
 
               <button
@@ -82,40 +82,38 @@ export function StageControls({
                 onClick={onPlayWithoutScoring}
               >
                 <Play size={15} aria-hidden="true" />
-                <span>Play without scoring</span>
+                <span>Just Play</span>
               </button>
 
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-ghost"
                 disabled={micCalibrating}
                 onClick={onMicCheck}
               >
                 <SlidersHorizontal size={15} aria-hidden="true" />
-                <span>{micCalibrating ? "Checking mic..." : "Mic check"}</span>
+                <span>{micCalibrating ? "Checking..." : "Mic Check"}</span>
               </button>
             </>
           ) : (
             <>
-              {track.status === "verified" && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={onTogglePlayPause}
-                >
-                  {isPlaying ? (
-                    <>
-                      <Pause size={15} aria-hidden="true" />
-                      <span>Pause</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play size={15} aria-hidden="true" />
-                      <span>Play</span>
-                    </>
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onTogglePlayPause}
+              >
+                {isPlaying ? (
+                  <>
+                    <Pause size={15} aria-hidden="true" />
+                    <span>Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={15} aria-hidden="true" />
+                    <span>Play</span>
+                  </>
+                )}
+              </button>
 
               {micStatus === "active" ? (
                 <button
@@ -124,7 +122,7 @@ export function StageControls({
                   onClick={onTurnOffMic}
                 >
                   <MicOff size={15} aria-hidden="true" />
-                  <span>Turn off mic</span>
+                  <span>Mic Off</span>
                 </button>
               ) : (
                 <button
@@ -134,37 +132,35 @@ export function StageControls({
                 >
                   <Mic size={15} aria-hidden="true" />
                   <span>
-                    {scoringMode === "no_mic" ? "Enable mic scoring" : "Retry mic"}
+                    {scoringMode === "no_mic" ? "Turn Mic On" : "Retry Mic"}
                   </span>
+                </button>
+              )}
+
+              {hasNextInQueue && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={onNextInQueue}
+                >
+                  <SkipForward size={15} aria-hidden="true" />
+                  <span>Next</span>
                 </button>
               )}
             </>
           )}
-
-          {hasNextInQueue && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onNextInQueue}
-            >
-              <SkipForward size={15} aria-hidden="true" />
-              <span>Next in queue</span>
-            </button>
-          )}
         </div>
 
         <div className="btn-row">
-          {track.status === "verified" && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onRequestNativeFullscreen}
-              title="Fullscreen stage"
-            >
-              <Maximize2 size={15} aria-hidden="true" />
-              <span>Fullscreen</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onRequestNativeFullscreen}
+            title="Fullscreen"
+          >
+            <Maximize2 size={15} aria-hidden="true" />
+            <span>Fullscreen</span>
+          </button>
 
           <button
             type="button"
@@ -174,27 +170,25 @@ export function StageControls({
             {isFullStage ? (
               <>
                 <Minimize2 size={15} aria-hidden="true" />
-                <span>Back to Browse</span>
+                <span>Back</span>
               </>
             ) : (
               <>
                 <Maximize2 size={15} aria-hidden="true" />
-                <span>Expand Full Stage</span>
+                <span>Full Stage</span>
               </>
             )}
           </button>
 
-          {track.status === "verified" && (
-            <a
-              className="btn-ghost"
-              href={buildReportIssueUrl(track, "broken")}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Flag size={14} aria-hidden="true" />
-              <span>Report</span>
-            </a>
-          )}
+          <a
+            className="btn-ghost"
+            href={buildReportIssueUrl(track, "broken")}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Flag size={14} aria-hidden="true" />
+            <span>Report</span>
+          </a>
         </div>
       </div>
 
@@ -202,7 +196,7 @@ export function StageControls({
         <div className="mic-strip" aria-live="polite">
           <div className="meter-group">
             <span className="meter-label">
-              {micCalibrating ? "Calibrating room noise..." : "Mic input"}
+              {micCalibrating ? "Checking room..." : "Mic level"}
             </span>
             <div
               className="meter-track"
@@ -217,14 +211,12 @@ export function StageControls({
                 style={{ width: `${meterPct}%` }}
               />
             </div>
-            <span className="tabular" style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
+            <span className="meter-pct tabular">
               {micClipped ? "Too loud" : `${meterPct}%`}
             </span>
           </div>
 
-          <span className="mic-tip">
-            Tip: Headphones prevent speaker music from bleeding into your score.
-          </span>
+          <span className="mic-tip">Use headphones for cleaner scoring.</span>
         </div>
       )}
 
@@ -237,7 +229,7 @@ export function StageControls({
               className="btn-secondary"
               onClick={onPlayWithoutScoring}
             >
-              Continue without scoring
+              Just Play
             </button>
           )}
         </div>

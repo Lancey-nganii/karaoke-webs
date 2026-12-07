@@ -1,0 +1,1235 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  LogOut,
+  Music2,
+  Settings,
+  Users,
+} from "lucide-react";
+import { formatDuration } from "@/lib/duration";
+import { MicController, type MicStatus } from "@/lib/scoring/mic-controller";
+import type { PitchFrameMeasurement } from "@/lib/scoring/mpm";
+import {
+  KaraokeTakeScorer,
+  type PlayerPlaybackState,
+} from "@/lib/scoring/scorer";
+import type {
+  KaraokeTrack,
+  RoomMember,
+  RoomPlaybackState,
+  RoomQueueItem,
+  RoomStateResponse,
+  RoomSummary,
+  ScoreResult,
+  ScoringMode,
+  SearchApiResponse,
+  VideoCheckApiResponse,
+} from "@/lib/types";
+import { parseYouTubeInput } from "@/lib/youtube-url";
+import { MobileMiniBar } from "./MobileMiniBar";
+import { BrandLogo, NavRail, type AppView } from "./NavRail";
+import { QueueRail, type DisplayQueueItem } from "./QueueRail";
+import { RoomSettingsModal } from "./RoomSettingsModal";
+import { ScoreModal } from "./ScoreModal";
+import { SearchBar } from "./SearchBar";
+import { SongCard } from "./SongCard";
+import { YouTubeStage } from "./YouTubeStage";
+
+interface RoomClientProps {
+  code: string;
+  initialInvite: string;
+  roomsConfigured: boolean;
+}
+
+function createAttemptId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `room_att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function RoomClient({
+  code,
+  initialInvite,
+  roomsConfigured,
+}: RoomClientProps) {
+  const router = useRouter();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const togglePlayPauseRef = useRef<() => void>(() => undefined);
+  const previousViewBeforeStageRef = useRef<AppView>("discover");
+
+  const [loading, setLoading] = useState(true);
+  const [room, setRoom] = useState<RoomSummary | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | undefined>(undefined);
+  const [me, setMe] = useState<RoomMember | null>(null);
+  const [members, setMembers] = useState<RoomMember[]>([]);
+  const [queue, setQueue] = useState<RoomQueueItem[]>([]);
+
+  const [gateState, setGateState] = useState<{
+    kind:
+      | "none"
+      | "invite_valid"
+      | "invite_required"
+      | "removed"
+      | "not_found"
+      | "unconfigured"
+      | "error";
+    roomName?: string;
+    isLocked?: boolean;
+    message?: string;
+  }>({ kind: roomsConfigured ? "none" : "unconfigured" });
+
+  const [guestName, setGuestName] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
+
+  const [activeView, setActiveView] = useState<AppView>("discover");
+  const [showSettings, setShowSettings] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [roomBusy, setRoomBusy] = useState(false);
+
+  const [query, setQuery] = useState("");
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<KaraokeTrack[] | null>(
+    null,
+  );
+  const [searchFeedback, setSearchFeedback] = useState<{
+    isError: boolean;
+    message: string;
+  } | null>(null);
+
+  // Host-only local YouTube stage + mic scorer
+  const [attemptId, setAttemptId] = useState("init");
+  const [hasChosenMode, setHasChosenMode] = useState(false);
+  const [scoringMode, setScoringMode] = useState<ScoringMode>("mic");
+  const [scoreResult, setScoreResult] = useState<ScoreResult | null>(null);
+  const [micStatus, setMicStatus] = useState<MicStatus>("idle");
+  const [micMessage, setMicMessage] = useState<string | null>(null);
+  const [micMeterLevel, setMicMeterLevel] = useState(0);
+  const [micClipped, setMicClipped] = useState(false);
+  const [micCalibrating, setMicCalibrating] = useState(false);
+  const [ambientRms, setAmbientRms] = useState(0);
+
+  const micControllerRef = useRef<MicController | null>(null);
+  const scorerRef = useRef<KaraokeTakeScorer | null>(null);
+  const playbackClockRef = useRef<{
+    attemptId: string;
+    videoId: string;
+    timeSec: number;
+    state: PlayerPlaybackState;
+  }>({ attemptId: "init", videoId: "", timeSec: 0, state: "unstarted" });
+
+  const versionRef = useRef<number | null>(null);
+  const lastSyncedVideoIdRef = useRef<string | null>(null);
+  const lastSyncedPlaybackStateRef = useRef<RoomPlaybackState>("idle");
+  const activeAttemptRef = useRef(attemptId);
+  activeAttemptRef.current = attemptId;
+  const scoringModeRef = useRef(scoringMode);
+  scoringModeRef.current = scoringMode;
+  const hasChosenModeRef = useRef(hasChosenMode);
+  hasChosenModeRef.current = hasChosenMode;
+  const isHost = me?.role === "host";
+
+  const applySnapshot = useCallback(
+    (snap: Extract<RoomStateResponse, { status: "ok" }>) => {
+      versionRef.current = snap.room.version;
+      setRoom(snap.room);
+      setInviteToken(snap.inviteToken);
+      setMe(snap.me);
+      setMembers(snap.members);
+      setQueue(snap.queue);
+      setGateState({ kind: "none" });
+    },
+    [],
+  );
+
+  const fetchRoomState = useCallback(
+    async (useSince = false) => {
+      if (!roomsConfigured) {
+        setLoading(false);
+        setGateState({
+          kind: "unconfigured",
+          message: "Private rooms are unavailable right now.",
+        });
+        return;
+      }
+
+      const params = new URLSearchParams();
+      if (useSince && versionRef.current !== null) {
+        params.set("since", String(versionRef.current));
+      } else if (initialInvite) {
+        params.set("invite", initialInvite);
+      }
+
+      const qs = params.toString();
+      try {
+        const res = await fetch(
+          `/api/rooms/${encodeURIComponent(code)}${qs ? `?${qs}` : ""}`,
+          { cache: "no-store" },
+        );
+        const data = (await res.json()) as RoomStateResponse;
+
+        if (data.status === "ok") {
+          applySnapshot(data);
+        } else if (data.status === "unchanged") {
+          // Keep current state cleanly.
+        } else if (data.status === "invite_valid") {
+          setGateState({
+            kind: "invite_valid",
+            roomName: data.roomName,
+            isLocked: data.isLocked,
+          });
+        } else {
+          setRoom(null);
+          setMe(null);
+          setGateState({
+            kind: data.status,
+            message: data.message,
+          });
+        }
+      } catch {
+        if (!room) {
+          setGateState({
+            kind: "error",
+            message: "Could not load this room right now.",
+          });
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [code, initialInvite, roomsConfigured, applySnapshot, room],
+  );
+
+  // Initial load + conditional polling every 2.5s while visible.
+  useEffect(() => {
+    void fetchRoomState(false);
+  }, [fetchRoomState]);
+
+  useEffect(() => {
+    if (!me) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void fetchRoomState(true);
+      }
+    }, 2500);
+
+    const onWake = () => {
+      if (!document.hidden) {
+        void fetchRoomState(true);
+      }
+    };
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [me, fetchRoomState]);
+
+  // Initialize local mic controller for the host only.
+  useEffect(() => {
+    if (!isHost) {
+      micControllerRef.current?.stop();
+      return;
+    }
+
+    const controller = new MicController({
+      onStatusChange: (status, detail) => {
+        setMicStatus(status);
+        setMicMessage(detail ?? null);
+        if (status !== "active") {
+          setMicMeterLevel(0);
+          setMicClipped(false);
+        }
+      },
+      onMeasurement: (measurement: PitchFrameMeasurement) => {
+        const visualLevel = Math.min(1, Math.sqrt(measurement.rms) * 2.2);
+        setMicMeterLevel(visualLevel);
+        setMicClipped(measurement.clipped);
+
+        const scorer = scorerRef.current;
+        const clock = playbackClockRef.current;
+        if (
+          scorer &&
+          hasChosenModeRef.current &&
+          scoringModeRef.current === "mic" &&
+          clock.attemptId === scorer.attemptId
+        ) {
+          scorer.pushFrame({
+            attemptId: clock.attemptId,
+            videoId: clock.videoId,
+            playbackTimeSec: clock.timeSec,
+            playbackState: clock.state,
+            pitchHz: measurement.pitchHz,
+            clarity: measurement.clarity,
+            rms: measurement.rms,
+            clipped: measurement.clipped,
+          });
+        }
+      },
+    });
+    micControllerRef.current = controller;
+
+    return () => {
+      controller.stop();
+      micControllerRef.current = null;
+    };
+  }, [isHost]);
+
+  const stopMic = useCallback(() => {
+    micControllerRef.current?.stop();
+  }, []);
+
+  const syncHostPatch = useCallback(
+    async (patch: {
+      isLocked?: boolean;
+      rotateInvite?: boolean;
+      currentTrack?: KaraokeTrack | null;
+      currentPlaybackState?: RoomPlaybackState;
+      lastScore?: number | null;
+      lastScoreTitle?: string | null;
+    }) => {
+      try {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json()) as RoomStateResponse;
+        if (data.status === "ok") {
+          applySnapshot(data);
+        }
+      } catch {
+        // Ignore transient sync failures; next poll reconciles.
+      }
+    },
+    [code, applySnapshot],
+  );
+
+  // Whenever host's currentTrack changes (including from Play Now in queue), reset local attempt/scorer.
+  const currentTrack = room?.currentTrack ?? null;
+  useEffect(() => {
+    if (!isHost) {
+      return;
+    }
+    const nextVideoId = currentTrack?.videoId ?? null;
+    if (lastSyncedVideoIdRef.current === nextVideoId) {
+      return;
+    }
+    lastSyncedVideoIdRef.current = nextVideoId;
+
+    if (!currentTrack) {
+      stopMic();
+      scorerRef.current = null;
+      return;
+    }
+
+    const nextAttemptId = createAttemptId();
+    setAttemptId(nextAttemptId);
+    setScoreResult(null);
+    setMicMessage(null);
+    setHasChosenMode(false);
+    stopMic();
+    lastSyncedPlaybackStateRef.current = "ready";
+    playbackClockRef.current = {
+      attemptId: nextAttemptId,
+      videoId: currentTrack.videoId,
+      timeSec: 0,
+      state: "unstarted",
+    };
+    scorerRef.current = new KaraokeTakeScorer({
+      attemptId: nextAttemptId,
+      videoId: currentTrack.videoId,
+      durationSec: currentTrack.durationSec,
+      ambientRms,
+    });
+  }, [isHost, currentTrack, ambientRms, stopMic]);
+
+  const startHostTrackLocally = useCallback(
+    async (track: KaraokeTrack, autoStartMode?: ScoringMode) => {
+      if (!isHost) {
+        return;
+      }
+      const nextAttemptId = createAttemptId();
+      lastSyncedVideoIdRef.current = track.videoId;
+      lastSyncedPlaybackStateRef.current = "ready";
+      setAttemptId(nextAttemptId);
+      setScoreResult(null);
+      setMicMessage(null);
+      playbackClockRef.current = {
+        attemptId: nextAttemptId,
+        videoId: track.videoId,
+        timeSec: 0,
+        state: "unstarted",
+      };
+      scorerRef.current = new KaraokeTakeScorer({
+        attemptId: nextAttemptId,
+        videoId: track.videoId,
+        durationSec: track.durationSec,
+        ambientRms,
+      });
+
+      if (autoStartMode) {
+        setScoringMode(autoStartMode);
+        setHasChosenMode(true);
+      } else {
+        setHasChosenMode(false);
+        stopMic();
+      }
+
+      await syncHostPatch({
+        currentTrack: track,
+        currentPlaybackState: "ready",
+      });
+    },
+    [isHost, ambientRms, stopMic, syncHostPatch],
+  );
+
+  const handleJoinSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (joining || !initialInvite) {
+      return;
+    }
+    setJoining(true);
+    setJoinError(null);
+
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(code)}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invite: initialInvite,
+          displayName: guestName.trim() || "Guest",
+        }),
+      });
+      const data = (await res.json()) as RoomStateResponse & {
+        message?: string;
+      };
+      if (data.status === "ok") {
+        applySnapshot(data);
+        // Strip invite token from address bar immediately.
+        window.history.replaceState(null, "", `/room/${code}`);
+      } else {
+        setJoinError(data.message || "Could not join this room.");
+      }
+    } catch {
+      setJoinError("Could not join this room right now.");
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const handleSearchSubmit = async () => {
+    const trimmed = query.trim();
+    if (!trimmed || isSearching) {
+      return;
+    }
+
+    const parsed = parseYouTubeInput(trimmed);
+    setIsSearching(true);
+    setSearchFeedback(null);
+
+    try {
+      if (parsed.kind !== "search_query") {
+        const res = await fetch(
+          `/api/video?input=${encodeURIComponent(trimmed)}`,
+        );
+        const data = (await res.json()) as VideoCheckApiResponse;
+        if (data.allowed && data.track) {
+          setSearchResults([data.track]);
+        } else {
+          setSearchResults([]);
+          setSearchFeedback({ isError: true, message: data.message });
+        }
+        return;
+      }
+
+      const res = await fetch(
+        `/api/search?q=${encodeURIComponent(trimmed)}&opm=0`,
+      );
+      const data = (await res.json()) as SearchApiResponse;
+      setSearchResults(data.results);
+      if (data.status !== "ok" && data.message) {
+        setSearchFeedback({
+          isError: data.status === "error",
+          message: data.message,
+        });
+      }
+    } catch {
+      setSearchResults([]);
+      setSearchFeedback({
+        isError: true,
+        message: "Search couldn't complete right now. Please try again.",
+      });
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const queuedMap = useMemo(() => {
+    const map = new Map<string, RoomQueueItem>();
+    for (const item of queue) {
+      map.set(item.track.videoId, item);
+    }
+    return map;
+  }, [queue]);
+
+  const handleQueueToggle = async (track: KaraokeTrack) => {
+    if (roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    setSearchFeedback(null);
+    try {
+      const existing = queuedMap.get(track.videoId);
+      if (existing) {
+        if (isHost || existing.addedByMemberId === me?.id) {
+          const res = await fetch(
+            `/api/rooms/${encodeURIComponent(code)}/queue/${existing.id}`,
+            { method: "DELETE" },
+          );
+          const data = (await res.json()) as RoomStateResponse;
+          if (data.status === "ok") {
+            applySnapshot(data);
+          }
+        }
+        return;
+      }
+
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code)}/queue`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ videoId: track.videoId }),
+        },
+      );
+      const data = (await res.json()) as {
+        allowed?: boolean;
+        message?: string;
+        snapshot?: Extract<RoomStateResponse, { status: "ok" }>;
+      };
+      if (data.allowed && data.snapshot) {
+        applySnapshot(data.snapshot);
+      } else if (data.message) {
+        setSearchFeedback({ isError: true, message: data.message });
+      }
+    } catch {
+      setSearchFeedback({
+        isError: true,
+        message: "Could not update the queue right now.",
+      });
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleQueuePlayNow = async (itemIdStr: string) => {
+    if (!isHost || roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code)}/queue/${itemIdStr}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "play_now" }),
+        },
+      );
+      const data = (await res.json()) as RoomStateResponse;
+      if (data.status === "ok") {
+        applySnapshot(data);
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleQueueMove = async (
+    itemIdStr: string,
+    direction: "up" | "down",
+  ) => {
+    if (!isHost || roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code)}/queue/${itemIdStr}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: direction === "up" ? "move_up" : "move_down",
+          }),
+        },
+      );
+      const data = (await res.json()) as RoomStateResponse;
+      if (data.status === "ok") {
+        applySnapshot(data);
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleQueueRemove = async (itemIdStr: string) => {
+    if (roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code)}/queue/${itemIdStr}`,
+        { method: "DELETE" },
+      );
+      const data = (await res.json()) as RoomStateResponse;
+      if (data.status === "ok") {
+        applySnapshot(data);
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleQueueClear = async () => {
+    if (!isHost || roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(code)}/queue`,
+        { method: "DELETE" },
+      );
+      const data = (await res.json()) as RoomStateResponse;
+      if (data.status === "ok") {
+        applySnapshot(data);
+      }
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handlePlaybackTick = useCallback(
+    (
+      tickAttemptId: string,
+      videoId: string,
+      timeSec: number,
+      state: PlayerPlaybackState,
+    ) => {
+      if (tickAttemptId !== activeAttemptRef.current) {
+        return;
+      }
+      playbackClockRef.current = {
+        attemptId: tickAttemptId,
+        videoId,
+        timeSec,
+        state,
+      };
+
+      const mapped: RoomPlaybackState =
+        state === "playing"
+          ? "playing"
+          : state === "paused"
+            ? "paused"
+            : state === "ended"
+              ? "ended"
+              : "ready";
+
+      if (isHost && lastSyncedPlaybackStateRef.current !== mapped) {
+        lastSyncedPlaybackStateRef.current = mapped;
+        void syncHostPatch({ currentPlaybackState: mapped });
+      }
+    },
+    [isHost, syncHostPatch],
+  );
+
+  const finalizeHostTake = useCallback(
+    (endedAttemptId: string) => {
+      if (!isHost || endedAttemptId !== activeAttemptRef.current) {
+        return;
+      }
+      const scorer = scorerRef.current;
+      stopMic();
+      if (scorer && scoringModeRef.current === "mic") {
+        const res = scorer.finalize();
+        setScoreResult(res);
+        if (res.scorable && res.totalScore !== null) {
+          void syncHostPatch({
+            currentPlaybackState: "ended",
+            lastScore: res.totalScore,
+            lastScoreTitle: currentTrack?.title ?? null,
+          });
+        }
+      }
+    },
+    [isHost, stopMic, syncHostPatch, currentTrack?.title],
+  );
+
+  const inviteUrl = useMemo(() => {
+    if (!inviteToken || typeof window === "undefined") {
+      return "";
+    }
+    return `${window.location.origin}/room/${code}?invite=${encodeURIComponent(inviteToken)}`;
+  }, [code, inviteToken]);
+
+  const handleCopyInvite = async () => {
+    if (!inviteUrl) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      setCopiedInvite(false);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    setRoomBusy(true);
+    try {
+      await fetch(`/api/rooms/${encodeURIComponent(code)}/leave`, {
+        method: "POST",
+      });
+    } finally {
+      router.push("/");
+    }
+  };
+
+  const handleEndRoom = async () => {
+    if (!isHost || roomBusy) {
+      return;
+    }
+    setRoomBusy(true);
+    try {
+      await fetch(`/api/rooms/${encodeURIComponent(code)}`, {
+        method: "DELETE",
+      });
+    } finally {
+      stopMic();
+      router.push("/");
+    }
+  };
+
+  const displayQueueItems: DisplayQueueItem[] = useMemo(
+    () =>
+      queue.map((item) => ({
+        id: String(item.id),
+        track: item.track,
+        addedByName: item.addedByName,
+        canRemove: isHost || item.addedByMemberId === me?.id,
+      })),
+    [queue, isHost, me?.id],
+  );
+
+  // Loading or Gate Screens
+  if (loading) {
+    return (
+      <div className="doc-shell">
+        <div className="gate-center">
+          <BrandLogo />
+          <p className="gate-copy">Opening room...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (gateState.kind === "invite_valid") {
+    return (
+      <div className="doc-shell">
+        <div className="gate-center">
+          <div className="dialog-card">
+            <div className="dialog-head">
+              <Users size={22} color="#D9944A" aria-hidden="true" />
+              <h1>{gateState.roomName || "Private Room"}</h1>
+            </div>
+
+            {gateState.isLocked ? (
+              <>
+                <p className="dialog-copy">
+                  The host locked this room. Ask them to unlock it before
+                  joining.
+                </p>
+                <div className="modal-actions">
+                  <Link href="/" className="btn-secondary">
+                    Back to VideOK
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="dialog-copy">
+                  Enter your name to search karaoke songs and add them to the
+                  room&apos;s Up Next queue.
+                </p>
+                <form onSubmit={handleJoinSubmit} className="dialog-form">
+                  <label className="field-label">
+                    <span>Your name</span>
+                    <input
+                      type="text"
+                      className="field-input"
+                      maxLength={32}
+                      value={guestName}
+                      onChange={(e) => setGuestName(e.target.value)}
+                      placeholder="Guest"
+                      autoFocus
+                    />
+                  </label>
+                  {joinError && (
+                    <div className="notice-bar notice-bar--error" role="alert">
+                      <span>{joinError}</span>
+                    </div>
+                  )}
+                  <div
+                    className="modal-actions"
+                    style={{ justifyContent: "flex-end" }}
+                  >
+                    <Link href="/" className="btn-secondary">
+                      Cancel
+                    </Link>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={joining}
+                    >
+                      <span>{joining ? "Joining..." : "Join Room"}</span>
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (gateState.kind !== "none" || !room || !me) {
+    return (
+      <div className="doc-shell">
+        <div className="gate-center">
+          <div className="dialog-card">
+            <h1 className="dialog-title">Room unavailable</h1>
+            <p className="dialog-copy">
+              {gateState.message ||
+                "You need a valid invite link from the host to enter this room."}
+            </p>
+            <div className="modal-actions">
+              <Link href="/" className="btn-primary" style={{ textDecoration: "none" }}>
+                Back to VideOK
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isStageView = isHost && activeView === "stage";
+
+  return (
+    <div className={`app-shell ${isStageView ? "app-shell--stage" : ""}`}>
+      <NavRail
+        activeView={activeView}
+        queueCount={queue.length}
+        showStage={isHost}
+        roomCode={room.code}
+        onSelectView={(next) => {
+          if (next === "stage" && activeView !== "stage") {
+            previousViewBeforeStageRef.current = activeView;
+          }
+          setActiveView(next);
+        }}
+      />
+
+      <main
+        className={`center-main ${isStageView ? "center-main--stage" : ""}`}
+      >
+        <header className="room-topbar">
+          <div className="room-topbar-left">
+            <span className="room-live-dot" aria-hidden="true" />
+            <h1 className="room-topbar-title">{room.name}</h1>
+            <span className="room-topbar-count tabular">
+              {members.length} {members.length === 1 ? "person" : "people"}
+            </span>
+          </div>
+
+          <div className="btn-row">
+            {isHost ? (
+              <>
+                {inviteUrl && (
+                  <button
+                    type="button"
+                    className={copiedInvite ? "btn-secondary" : "btn-primary"}
+                    onClick={handleCopyInvite}
+                  >
+                    {copiedInvite ? (
+                      <>
+                        <Check size={15} aria-hidden="true" />
+                        <span>Link Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={15} aria-hidden="true" />
+                        <span>Copy Invite Link</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setShowSettings(true)}
+                >
+                  <Settings size={15} aria-hidden="true" />
+                  <span>Manage</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={roomBusy}
+                onClick={handleLeaveRoom}
+              >
+                <LogOut size={15} aria-hidden="true" />
+                <span>Leave</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {!isStageView && (
+          <SearchBar
+            inputRef={searchInputRef}
+            value={query}
+            isLoading={isSearching}
+            onChange={(val) => {
+              setQuery(val);
+              if (!val.trim()) {
+                setSearchResults(null);
+                setSearchFeedback(null);
+              }
+            }}
+            onSubmit={handleSearchSubmit}
+            onClear={() => {
+              setQuery("");
+              setSearchResults(null);
+              setSearchFeedback(null);
+            }}
+          />
+        )}
+
+        {searchFeedback && (
+          <div
+            className={`notice-bar ${searchFeedback.isError ? "notice-bar--error" : ""}`}
+            role="status"
+          >
+            <span className="notice-lead">
+              <AlertCircle size={16} aria-hidden="true" />
+              <span>{searchFeedback.message}</span>
+            </span>
+          </div>
+        )}
+
+        {isHost ? (
+          <YouTubeStage
+            track={currentTrack}
+            attemptId={attemptId}
+            volume={85}
+            isFullStage={isStageView}
+            hasChosenMode={hasChosenMode}
+            scoringMode={scoringMode}
+            micStatus={micStatus}
+            micMessage={micMessage}
+            micMeterLevel={micMeterLevel}
+            micClipped={micClipped}
+            micCalibrating={micCalibrating}
+            hasNextInQueue={queue.length > 0}
+            hasAlternateVersions={(searchResults || []).some(
+              (t) => t.videoId !== currentTrack?.videoId,
+            )}
+            searchQuery={query}
+            onStartWithMic={async () => {
+              if (!currentTrack) {
+                return;
+              }
+              setScoringMode("mic");
+              setHasChosenMode(true);
+              setScoreResult(null);
+              const ok = await micControllerRef.current?.start();
+              if (!ok) {
+                setScoringMode("no_mic");
+              }
+            }}
+            onPlayWithoutScoring={() => {
+              if (!currentTrack) {
+                return;
+              }
+              stopMic();
+              setScoringMode("no_mic");
+              setHasChosenMode(true);
+              setScoreResult(null);
+            }}
+            onMicCheck={async () => {
+              if (!micControllerRef.current || micCalibrating) {
+                return;
+              }
+              setMicCalibrating(true);
+              const measured = await micControllerRef.current.calibrateAmbient(900);
+              setAmbientRms(measured);
+              if (currentTrack) {
+                scorerRef.current = new KaraokeTakeScorer({
+                  attemptId,
+                  videoId: currentTrack.videoId,
+                  durationSec: currentTrack.durationSec,
+                  ambientRms: measured,
+                });
+              }
+              setMicCalibrating(false);
+            }}
+            onTurnOffMic={() => {
+              stopMic();
+              setScoringMode("no_mic");
+            }}
+            onToggleFullStage={() => {
+              if (activeView === "stage") {
+                setActiveView(previousViewBeforeStageRef.current || "discover");
+              } else {
+                previousViewBeforeStageRef.current = activeView;
+                setActiveView("stage");
+              }
+            }}
+            onTryAnotherVersion={() => {
+              const alt = (searchResults || []).find(
+                (t) => t.videoId !== currentTrack?.videoId,
+              );
+              if (alt) {
+                void startHostTrackLocally(alt);
+              }
+            }}
+            onNextInQueue={() => {
+              if (queue.length > 0) {
+                void handleQueuePlayNow(String(queue[0].id));
+              }
+            }}
+            onPlaybackTick={handlePlaybackTick}
+            onVideoEnded={finalizeHostTake}
+            onPlayerBroken={() => {
+              stopMic();
+              scorerRef.current = null;
+            }}
+            registerTogglePlayPause={(fn) => {
+              togglePlayPauseRef.current = fn;
+            }}
+          />
+        ) : (
+          <section className="guest-now-playing" aria-label="Now playing on host screen">
+            <div className="song-thumb">
+              {currentTrack?.thumbnailUrl ? (
+                <img
+                  src={currentTrack.thumbnailUrl}
+                  alt=""
+                  width={96}
+                  height={54}
+                />
+              ) : (
+                <Music2 size={20} color="#D9944A" aria-hidden="true" />
+              )}
+              {currentTrack && (
+                <span className="song-thumb-duration tabular">
+                  {formatDuration(currentTrack.durationSec)}
+                </span>
+              )}
+            </div>
+
+            <div className="song-info">
+              <h2 className="song-title">
+                {currentTrack ? currentTrack.title : "No song playing yet"}
+              </h2>
+              <p className="song-meta">
+                {currentTrack
+                  ? `${currentTrack.artist} · Playing on host screen`
+                  : "Search below to add a song to Up Next."}
+              </p>
+            </div>
+
+            {room.lastScore !== null && (
+              <span className="status-pill status-pill--ready tabular">
+                Last score: {room.lastScore}/100
+              </span>
+            )}
+          </section>
+        )}
+
+        {activeView === "queue" && (
+          <QueueRail
+            items={displayQueueItems}
+            canManageOrder={isHost}
+            canClear={isHost}
+            isActiveMobilePanel
+            busy={roomBusy}
+            onPlayNow={isHost ? handleQueuePlayNow : undefined}
+            onMove={isHost ? handleQueueMove : undefined}
+            onRemove={handleQueueRemove}
+            onClear={isHost ? handleQueueClear : undefined}
+          />
+        )}
+
+        {activeView === "discover" && (
+          <section aria-label="Room song search">
+            {isSearching ? (
+              <div className="skeleton-list" aria-label="Searching karaoke videos">
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+              </div>
+            ) : searchResults !== null && searchResults.length > 0 ? (
+              <>
+                <div className="section-head">
+                  <h2 className="section-title">Results</h2>
+                  <span className="section-sub tabular">
+                    {searchResults.length}{" "}
+                    {searchResults.length === 1 ? "song" : "songs"}
+                  </span>
+                </div>
+                <div className="song-list" style={{ marginTop: 12 }}>
+                  {searchResults.map((track) => (
+                    <SongCard
+                      key={track.videoId}
+                      track={track}
+                      isQueued={queuedMap.has(track.videoId)}
+                      isActive={currentTrack?.videoId === track.videoId}
+                      allowPlayNow={isHost}
+                      busy={roomBusy}
+                      onQueueToggle={handleQueueToggle}
+                      onSingNow={
+                        isHost
+                          ? (chosen) => {
+                              void startHostTrackLocally(chosen);
+                            }
+                          : undefined
+                      }
+                    />
+                  ))}
+                </div>
+              </>
+            ) : searchResults === null && (!isHost || !currentTrack) ? (
+              <div className="welcome-panel">
+                <h2 className="welcome-title">
+                  {isHost ? "Ready when you are" : "Pick the next song"}
+                </h2>
+                <p className="welcome-copy">
+                  {isHost
+                    ? "Copy the invite link above for friends, or search any karaoke song to sing."
+                    : "Search any song or artist and tap Queue to send it to the host screen."}
+                </p>
+              </div>
+            ) : null}
+          </section>
+        )}
+      </main>
+
+      {!isStageView && (
+        <QueueRail
+          items={displayQueueItems}
+          canManageOrder={isHost}
+          canClear={isHost}
+          busy={roomBusy}
+          onPlayNow={isHost ? handleQueuePlayNow : undefined}
+          onMove={isHost ? handleQueueMove : undefined}
+          onRemove={handleQueueRemove}
+          onClear={isHost ? handleQueueClear : undefined}
+        />
+      )}
+
+      {!isStageView && isHost && (
+        <MobileMiniBar
+          track={currentTrack}
+          micStatus={micStatus}
+          onOpenStage={() => setActiveView("stage")}
+        />
+      )}
+
+      {isHost && scoreResult && (
+        <ScoreModal
+          result={scoreResult}
+          songTitle={currentTrack?.title}
+          hasNextInQueue={queue.length > 0}
+          onSingAgain={() => {
+            if (currentTrack) {
+              void startHostTrackLocally(currentTrack, "mic");
+              void micControllerRef.current?.start();
+            }
+          }}
+          onPlayNext={() => {
+            if (queue.length > 0) {
+              void handleQueuePlayNow(String(queue[0].id));
+            }
+          }}
+          onClose={() => setScoreResult(null)}
+        />
+      )}
+
+      {isHost && showSettings && (
+        <RoomSettingsModal
+          roomName={room.name}
+          inviteUrl={inviteUrl}
+          isLocked={room.isLocked}
+          members={members}
+          busy={roomBusy}
+          onToggleLock={async () => {
+            setRoomBusy(true);
+            await syncHostPatch({ isLocked: !room.isLocked });
+            setRoomBusy(false);
+          }}
+          onRotateLink={async () => {
+            setRoomBusy(true);
+            await syncHostPatch({ rotateInvite: true });
+            setRoomBusy(false);
+          }}
+          onRemoveMember={async (memberId) => {
+            setRoomBusy(true);
+            try {
+              const res = await fetch(
+                `/api/rooms/${encodeURIComponent(code)}/members/${memberId}`,
+                { method: "DELETE" },
+              );
+              const data = (await res.json()) as RoomStateResponse;
+              if (data.status === "ok") {
+                applySnapshot(data);
+              }
+            } finally {
+              setRoomBusy(false);
+            }
+          }}
+          onEndRoom={handleEndRoom}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+    </div>
+  );
+}

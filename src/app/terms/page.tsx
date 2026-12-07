@@ -11,16 +11,16 @@ export default function TermsPage() {
     <LegalShell>
       <h1>Terms of Use</h1>
       <p>
-        VideOK is a free karaoke player and local vocal-scoring tool provided
-        for personal, non-commercial use.
+        VideOK is a free karaoke player and local vocal-scoring website for
+        personal, non-commercial use.
       </p>
 
       <section className="doc-panel">
-        <h2>YouTube content &amp; Terms of Service</h2>
+        <h2>YouTube content</h2>
         <ul>
           <li>
             By using VideOK to search or play YouTube karaoke videos, you agree
-            to be bound by the{" "}
+            to the{" "}
             <a
               href="https://www.youtube.com/t/terms"
               target="_blank"
@@ -31,24 +31,17 @@ export default function TermsPage() {
             .
           </li>
           <li>
-            All streamed videos, audio, and embedded lyrics belong to their
-            respective YouTube creators and rights holders. VideOK does not
-            host, download, or redistribute YouTube media files.
-          </li>
-          <li>
-            VideOK filters search results and pasted links so only embeddable
-            karaoke videos appear. Individual tracks may become unavailable if a
-            creator disables embedding or updates video availability.
+            All streamed videos and lyrics belong to their respective creators
+            and rights holders.
           </li>
         </ul>
       </section>
 
       <section className="doc-panel">
-        <h2>Local scoring disclaimer</h2>
+        <h2>Scoring</h2>
         <p>
-          Singing scores (0–100) are calculated locally for entertainment and
-          vocal consistency practice only. They reflect note steadiness and tone
-          clarity picked up by your device microphone.
+          Scores (0–100) are calculated locally on your device for entertainment
+          and vocal consistency practice.
         </p>
       </section>
     </LegalShell>

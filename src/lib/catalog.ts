@@ -1,12 +1,9 @@
 import { normalizeText } from "./karaoke-filter";
-import type { KaraokeTrack, MoodTag } from "./types";
-
-export type CatalogFilter = "All" | MoodTag;
+import type { KaraokeTrack } from "./types";
 
 export function filterLocalCatalog(
   tracks: KaraokeTrack[],
   rawQuery: string,
-  filter: CatalogFilter,
   hiddenVideoIds: Set<string> = new Set(),
 ): KaraokeTrack[] {
   const normQuery = normalizeText(rawQuery);
@@ -16,21 +13,12 @@ export function filterLocalCatalog(
     if (hiddenVideoIds.has(track.videoId)) {
       return false;
     }
-    if (filter !== "All") {
-      if (filter === "OPM") {
-        if (!track.isOpm && !track.tags.includes("OPM")) {
-          return false;
-        }
-      } else if (!track.tags.includes(filter)) {
-        return false;
-      }
-    }
     if (queryTokens.length === 0) {
       return true;
     }
 
     const haystack = normalizeText(
-      `${track.title} ${track.artist} ${track.channelTitle} ${track.tags.join(" ")}`,
+      `${track.title} ${track.artist} ${track.channelTitle}`,
     );
     return queryTokens.every((token) => haystack.includes(token));
   });

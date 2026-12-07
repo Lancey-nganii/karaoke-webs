@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Compass, ListMusic, Mic2 } from "lucide-react";
+import { ListMusic, Mic2, Search, Users } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 
 export type AppView = "discover" | "queue" | "stage";
@@ -9,7 +9,10 @@ export type AppView = "discover" | "queue" | "stage";
 interface NavRailProps {
   activeView: AppView;
   queueCount: number;
+  showStage?: boolean;
+  roomCode?: string;
   onSelectView: (view: AppView) => void;
+  onCreateRoom?: () => void;
 }
 
 export function BrandLogo() {
@@ -55,13 +58,18 @@ export function BrandLogo() {
 export function NavRail({
   activeView,
   queueCount,
+  showStage = true,
+  roomCode,
   onSelectView,
+  onCreateRoom,
 }: NavRailProps) {
   return (
     <>
       <aside className="nav-rail" aria-label="Primary navigation">
         <div>
-          <BrandLogo />
+          <Link href="/" style={{ textDecoration: "none" }}>
+            <BrandLogo />
+          </Link>
         </div>
 
         <nav className="nav-list" aria-label="Views">
@@ -72,8 +80,8 @@ export function NavRail({
             onClick={() => onSelectView("discover")}
           >
             <span className="nav-btn-label">
-              <Compass size={18} strokeWidth={2} aria-hidden="true" />
-              <span>Discover</span>
+              <Search size={18} strokeWidth={2} aria-hidden="true" />
+              <span>Search</span>
             </span>
           </button>
 
@@ -87,28 +95,51 @@ export function NavRail({
               <ListMusic size={18} strokeWidth={2} aria-hidden="true" />
               <span>Up Next</span>
             </span>
-            <span className="nav-badge tabular" aria-label={`${queueCount} queued`}>
-              {queueCount}
-            </span>
+            {queueCount > 0 && (
+              <span
+                className="nav-badge tabular"
+                aria-label={`${queueCount} queued`}
+              >
+                {queueCount}
+              </span>
+            )}
           </button>
 
-          <button
-            type="button"
-            className={`nav-btn ${activeView === "stage" ? "nav-btn--active" : ""}`}
-            aria-current={activeView === "stage" ? "page" : undefined}
-            onClick={() => onSelectView("stage")}
-          >
-            <span className="nav-btn-label">
-              <Mic2 size={18} strokeWidth={2} aria-hidden="true" />
-              <span>Stage</span>
-            </span>
-          </button>
+          {showStage && (
+            <button
+              type="button"
+              className={`nav-btn ${activeView === "stage" ? "nav-btn--active" : ""}`}
+              aria-current={activeView === "stage" ? "page" : undefined}
+              onClick={() => onSelectView("stage")}
+            >
+              <span className="nav-btn-label">
+                <Mic2 size={18} strokeWidth={2} aria-hidden="true" />
+                <span>Stage</span>
+              </span>
+            </button>
+          )}
         </nav>
 
+        <div className="nav-room-box">
+          {onCreateRoom && !roomCode ? (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ width: "100%" }}
+              onClick={onCreateRoom}
+            >
+              <Users size={16} aria-hidden="true" />
+              <span>Private Room</span>
+            </button>
+          ) : roomCode ? (
+            <div className="room-pill-nav">
+              <span className="room-live-dot" aria-hidden="true" />
+              <span>Room {roomCode}</span>
+            </div>
+          ) : null}
+        </div>
+
         <div className="nav-footer">
-          <p className="eye-note">
-            Warm low-glare view for dim evening rooms.
-          </p>
           <div className="legal-links">
             <Link href="/help">Help</Link>
             <Link href="/privacy">Privacy</Link>
@@ -117,14 +148,23 @@ export function NavRail({
         </div>
       </aside>
 
-      <nav className="mobile-bottom-nav" aria-label="Mobile navigation">
+      <nav
+        className={`mobile-bottom-nav ${
+          showStage
+            ? onCreateRoom && !roomCode
+              ? "mobile-bottom-nav--4"
+              : "mobile-bottom-nav--3"
+            : "mobile-bottom-nav--2"
+        }`}
+        aria-label="Mobile navigation"
+      >
         <button
           type="button"
           className={`mobile-tab-btn ${activeView === "discover" ? "mobile-tab-btn--active" : ""}`}
           onClick={() => onSelectView("discover")}
         >
-          <Compass size={18} strokeWidth={2} aria-hidden="true" />
-          <span>Discover</span>
+          <Search size={18} strokeWidth={2} aria-hidden="true" />
+          <span>Search</span>
         </button>
 
         <button
@@ -133,17 +173,32 @@ export function NavRail({
           onClick={() => onSelectView("queue")}
         >
           <ListMusic size={18} strokeWidth={2} aria-hidden="true" />
-          <span className="tabular">Up Next ({queueCount})</span>
+          <span className="tabular">
+            Up Next{queueCount > 0 ? ` (${queueCount})` : ""}
+          </span>
         </button>
 
-        <button
-          type="button"
-          className={`mobile-tab-btn ${activeView === "stage" ? "mobile-tab-btn--active" : ""}`}
-          onClick={() => onSelectView("stage")}
-        >
-          <Mic2 size={18} strokeWidth={2} aria-hidden="true" />
-          <span>Stage</span>
-        </button>
+        {showStage && (
+          <button
+            type="button"
+            className={`mobile-tab-btn ${activeView === "stage" ? "mobile-tab-btn--active" : ""}`}
+            onClick={() => onSelectView("stage")}
+          >
+            <Mic2 size={18} strokeWidth={2} aria-hidden="true" />
+            <span>Stage</span>
+          </button>
+        )}
+
+        {onCreateRoom && !roomCode && (
+          <button
+            type="button"
+            className="mobile-tab-btn"
+            onClick={onCreateRoom}
+          >
+            <Users size={18} strokeWidth={2} aria-hidden="true" />
+            <span>Room</span>
+          </button>
+        )}
       </nav>
     </>
   );

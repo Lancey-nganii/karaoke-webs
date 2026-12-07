@@ -1,10 +1,9 @@
 {
   "version": "v1",
   "generatedAt": "2026-12-07T00:00:00.000Z",
-  "isSample": true,
+  "isSample": false,
   "catalogFile": "catalog.v1.json",
-  "totalTracks": 12,
+  "totalTracks": 0,
   "verifiedTracks": 0,
-  "opmTracks": 6,
-  "notes": "Illustrative sample catalog. Add YOUTUBE_API_KEY and run npm run catalog:sync to generate verified live tracks."
+  "opmTracks": 0
 }

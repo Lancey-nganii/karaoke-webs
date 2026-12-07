@@ -1,0 +1,333 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  buildClearRoomCookie,
+  buildRoomCookie,
+  generateInviteToken,
+  generateMemberToken,
+  generateRoomCode,
+  getRoomCookieName,
+  hashToken,
+  parseCookieHeader,
+  ROOM_CODE_RE,
+  safeTokenEqual,
+} from "@/lib/room-auth";
+import type { RoomMember, RoomSummary } from "@/lib/types";
+
+const mockRoomRow = {
+  id: 1,
+  code: "ABCD2345",
+  name: "Living Room",
+  invite_token: "secret_invite_token_123456",
+  is_locked: false,
+  current_track: null,
+  current_playback_state: "idle" as const,
+  last_score: null,
+  last_score_title: null,
+  version: 2,
+  created_at: "2026-12-07T00:00:00.000Z",
+  updated_at: "2026-12-07T00:00:00.000Z",
+  expires_at: "2026-12-08T00:00:00.000Z",
+};
+
+const hostMember = {
+  id: 10,
+  room_id: 1,
+  display_name: "Host",
+  role: "host" as const,
+  token_hash: "host_hash",
+  revoked_at: null,
+  joined_at: "2026-12-07T00:00:00.000Z",
+  last_seen_at: "2026-12-07T00:00:00.000Z",
+};
+
+const guestMember = {
+  id: 20,
+  room_id: 1,
+  display_name: "Alex",
+  role: "guest" as const,
+  token_hash: "guest_hash",
+  revoked_at: null,
+  joined_at: "2026-12-07T00:00:00.000Z",
+  last_seen_at: "2026-12-07T00:00:00.000Z",
+};
+
+const mockStore = {
+  isRoomsConfigured: vi.fn(() => true),
+  findActiveRoomByCode: vi.fn(async () => mockRoomRow),
+  authenticateRoomMember: vi.fn(),
+  loadRoomSnapshot: vi.fn(),
+  joinRoomWithInvite: vi.fn(),
+  updateRoomHost: vi.fn(),
+  deleteRoom: vi.fn(),
+  revokeMember: vi.fn(),
+  addTrackToRoomQueue: vi.fn(),
+  mutateRoomQueueItem: vi.fn(),
+  removeRoomQueueItem: vi.fn(),
+  clearRoomQueue: vi.fn(),
+};
+
+vi.mock("@/lib/supabase-server", () => ({
+  isRoomsConfigured: () => mockStore.isRoomsConfigured(),
+  RoomConfigError: class extends Error {},
+  getSupabaseAdmin: vi.fn(),
+}));
+
+vi.mock("@/lib/room-store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/room-store")>();
+  return {
+    ...actual,
+    findActiveRoomByCode: (...args: unknown[]) =>
+      mockStore.findActiveRoomByCode(...(args as [])),
+    authenticateRoomMember: (...args: unknown[]) =>
+      mockStore.authenticateRoomMember(...(args as [])),
+    loadRoomSnapshot: (...args: unknown[]) =>
+      mockStore.loadRoomSnapshot(...(args as [])),
+    joinRoomWithInvite: (...args: unknown[]) =>
+      mockStore.joinRoomWithInvite(...(args as [])),
+    updateRoomHost: (...args: unknown[]) =>
+      mockStore.updateRoomHost(...(args as [])),
+    deleteRoom: (...args: unknown[]) => mockStore.deleteRoom(...(args as [])),
+    revokeMember: (...args: unknown[]) =>
+      mockStore.revokeMember(...(args as [])),
+    addTrackToRoomQueue: (...args: unknown[]) =>
+      mockStore.addTrackToRoomQueue(...(args as [])),
+    mutateRoomQueueItem: (...args: unknown[]) =>
+      mockStore.mutateRoomQueueItem(...(args as [])),
+    removeRoomQueueItem: (...args: unknown[]) =>
+      mockStore.removeRoomQueueItem(...(args as [])),
+    clearRoomQueue: (...args: unknown[]) =>
+      mockStore.clearRoomQueue(...(args as [])),
+  };
+});
+
+const mockVerify = vi.fn();
+vi.mock("@/lib/youtube-api", () => ({
+  verifyYouTubeVideoById: (...args: unknown[]) => mockVerify(...(args as [])),
+  YouTubeApiError: class extends Error {
+    code: string;
+    constructor(code: string, msg: string) {
+      super(msg);
+      this.code = code;
+    }
+  },
+}));
+
+import { GET as roomGet, PATCH as roomPatch } from "@/app/api/rooms/[code]/route";
+import { POST as joinPost } from "@/app/api/rooms/[code]/join/route";
+import { POST as queuePost } from "@/app/api/rooms/[code]/queue/route";
+import { DELETE as queueItemDelete } from "@/app/api/rooms/[code]/queue/[itemId]/route";
+
+describe("room-auth helpers", () => {
+  it("generates valid room codes, distinct tokens, hashes, and safe comparison", () => {
+    const code = generateRoomCode(8);
+    expect(ROOM_CODE_RE.test(code)).toBe(true);
+
+    const t1 = generateInviteToken();
+    const t2 = generateMemberToken();
+    expect(t1.length).toBeGreaterThanOrEqual(24);
+    expect(t2.length).toBeGreaterThanOrEqual(32);
+    expect(hashToken(t1)).not.toBe(t1);
+    expect(hashToken(t1)).toBe(hashToken(t1));
+
+    expect(safeTokenEqual(t1, t1)).toBe(true);
+    expect(safeTokenEqual(t1, `${t1}x`)).toBe(false);
+    expect(safeTokenEqual("", t1)).toBe(false);
+  });
+
+  it("serializes and parses room cookies cleanly", () => {
+    const cookieHeader = buildRoomCookie("ABCD2345", "tok_123", true);
+    expect(cookieHeader).toContain("HttpOnly");
+    expect(cookieHeader).toContain("SameSite=Lax");
+    expect(cookieHeader).toContain("Secure");
+
+    const parsed = parseCookieHeader(
+      `other=1; ${getRoomCookieName("ABCD2345")}=tok_123`,
+      getRoomCookieName("ABCD2345"),
+    );
+    expect(parsed).toBe("tok_123");
+
+    expect(buildClearRoomCookie("ABCD2345", false)).toContain("Max-Age=0");
+  });
+});
+
+describe("Private room API authorization", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockStore.isRoomsConfigured.mockReturnValue(true);
+    mockStore.findActiveRoomByCode.mockResolvedValue(mockRoomRow);
+    mockStore.authenticateRoomMember.mockResolvedValue({ status: "none" });
+  });
+
+  it("denies unauthenticated GET without a valid invite token", async () => {
+    const res = await roomGet(
+      new Request("http://localhost/api/rooms/ABCD2345"),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    const data = await res.json();
+    expect(res.status).toBe(403);
+    expect(data.status).toBe("invite_required");
+    expect(data.queue).toBeUndefined();
+  });
+
+  it("returns only roomName and isLocked on valid pre-join invite check", async () => {
+    const res = await roomGet(
+      new Request(
+        "http://localhost/api/rooms/ABCD2345?invite=secret_invite_token_123456",
+      ),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    const data = await res.json();
+    expect(res.status).toBe(200);
+    expect(data).toEqual({
+      status: "invite_valid",
+      roomName: "Living Room",
+      isLocked: false,
+    });
+  });
+
+  it("returns 403 removed for revoked members", async () => {
+    mockStore.authenticateRoomMember.mockResolvedValue({ status: "revoked" });
+    const res = await roomGet(
+      new Request("http://localhost/api/rooms/ABCD2345", {
+        headers: { cookie: `${getRoomCookieName("ABCD2345")}=old_tok` },
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    const data = await res.json();
+    expect(res.status).toBe(403);
+    expect(data.status).toBe("removed");
+  });
+
+  it("sets HttpOnly cookie when joining with a valid invite and rejects locked rooms", async () => {
+    const snapshot = {
+      status: "ok" as const,
+      room: {
+        code: "ABCD2345",
+        name: "Living Room",
+        isLocked: false,
+        currentTrack: null,
+        currentPlaybackState: "idle" as const,
+        lastScore: null,
+        lastScoreTitle: null,
+        version: 3,
+        expiresAt: mockRoomRow.expires_at,
+      } satisfies RoomSummary,
+      me: {
+        id: 20,
+        displayName: "Alex",
+        role: "guest",
+        joinedAt: guestMember.joined_at,
+      } satisfies RoomMember,
+      members: [],
+      queue: [],
+    };
+    mockStore.joinRoomWithInvite.mockResolvedValueOnce({
+      member: guestMember,
+      rawMemberToken: "guest_raw_token",
+      snapshot,
+    });
+
+    const okRes = await joinPost(
+      new Request("http://localhost/api/rooms/ABCD2345/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "10.1.1.1",
+        },
+        body: JSON.stringify({
+          invite: "secret_invite_token_123456",
+          displayName: "Alex",
+        }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("Set-Cookie")).toContain("HttpOnly");
+    const okData = await okRes.json();
+    expect(okData.inviteToken).toBeUndefined();
+
+    const { RoomStoreError } = await import("@/lib/room-store");
+    mockStore.joinRoomWithInvite.mockRejectedValueOnce(
+      new RoomStoreError("locked", "Room is locked."),
+    );
+    const lockedRes = await joinPost(
+      new Request("http://localhost/api/rooms/ABCD2345/join", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "10.1.1.2",
+        },
+        body: JSON.stringify({
+          invite: "secret_invite_token_123456",
+          displayName: "Bob",
+        }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(lockedRes.status).toBe(403);
+  });
+
+  it("forbids guests from host PATCH and from deleting another user's queued song", async () => {
+    const { RoomStoreError } = await import("@/lib/room-store");
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: guestMember,
+    });
+    mockStore.updateRoomHost.mockRejectedValueOnce(
+      new RoomStoreError("forbidden", "Only the room host can update room settings."),
+    );
+
+    const patchRes = await roomPatch(
+      new Request("http://localhost/api/rooms/ABCD2345", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({ isLocked: true }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(patchRes.status).toBe(403);
+
+    mockStore.removeRoomQueueItem.mockRejectedValueOnce(
+      new RoomStoreError("forbidden", "You can only remove songs that you added."),
+    );
+    const delRes = await queueItemDelete(
+      new Request("http://localhost/api/rooms/ABCD2345/queue/99", {
+        method: "DELETE",
+        headers: { cookie: `${getRoomCookieName("ABCD2345")}=guest_tok` },
+      }),
+      { params: Promise.resolve({ code: "ABCD2345", itemId: "99" }) },
+    );
+    expect(delRes.status).toBe(403);
+  });
+
+  it("blocks non-karaoke videos from being added to a room queue", async () => {
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: hostMember,
+    });
+    mockVerify.mockResolvedValueOnce({
+      allowed: false,
+      reason: "blocked_keyword",
+      message: "Only karaoke videos can be added here.",
+    });
+
+    const res = await queuePost(
+      new Request("http://localhost/api/rooms/ABCD2345/queue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=host_tok`,
+        },
+        body: JSON.stringify({ videoId: "dQw4w9WgXcQ" }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    const data = await res.json();
+    expect(res.status).toBe(422);
+    expect(data.allowed).toBe(false);
+    expect(mockStore.addTrackToRoomQueue).not.toHaveBeenCalled();
+  });
+});

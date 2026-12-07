@@ -1,6 +1,6 @@
 ---
 name: VideOK
-description: Warm, low-glare Listening Lounge design system for simple, karaoke-only web singing.
+description: Clean, low-glare Listening Lounge design system for karaoke singing and private invite-link rooms.
 colors:
   walnut-ground: "#1d1a18"
   video-matte: "#141210"
@@ -9,11 +9,10 @@ colors:
   smoked-umber: "#272320"
   queue-surface: "#2c2723"
   active-surface: "#2a2420"
-  active-pill: "#3d332b"
   rail-divider: "#302a26"
   hairline-border: "#36302b"
   input-border: "#3b342e"
-  stage-border: "#3a322c"
+  stage-border: "#483c32"
   oat-cream: "#f0e9de"
   warm-sand: "#cfc3b4"
   muted-taupe: "#b8ac9d"
@@ -28,10 +27,10 @@ colors:
 typography:
   score:
     fontFamily: "Figtree, system-ui, sans-serif"
-    fontSize: "56px"
+    fontSize: "72px"
     fontWeight: "700"
     lineHeight: "1"
-    letterSpacing: "-0.03em"
+    letterSpacing: "-0.04em"
   page-title:
     fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "32px"
@@ -76,6 +75,7 @@ rounded:
   md: "10px"
   lg: "12px"
   xl: "18px"
+  modal: "22px"
   pill: "999px"
 spacing:
   xs: "6px"
@@ -88,23 +88,23 @@ components:
     backgroundColor: "{colors.amber-ochre}"
     color: "{colors.walnut-ground}"
     borderRadius: "{rounded.md}"
-    padding: "10px 18px"
+    padding: "8px 16px"
   button-secondary:
     backgroundColor: "{colors.smoked-umber}"
     color: "{colors.oat-cream}"
     borderColor: "{colors.input-border}"
     borderRadius: "{rounded.md}"
-    padding: "10px 15px"
+    padding: "8px 14px"
   chip-ready:
     backgroundColor: "rgba(123, 163, 130, 0.18)"
     color: "{colors.sage-text}"
     borderRadius: "{rounded.sm}"
-    padding: "6px 12px"
+    padding: "0 14px"
   card-song:
     backgroundColor: "{colors.smoked-umber}"
     borderColor: "{colors.hairline-border}"
     borderRadius: "{rounded.lg}"
-    padding: "12px"
+    padding: "10px 14px"
   input-search:
     backgroundColor: "{colors.smoked-umber}"
     color: "{colors.oat-cream}"
@@ -119,24 +119,21 @@ components:
 
 **Creative North Star: "Listening Lounge"**
 
-VideOK uses low-glare walnut-charcoal grounds (`#1d1a18`), smoked-umber surfaces (`#272320`), and soft oat-cream text (`#f0e9de`) for comfortable dim-room and daytime karaoke singing without harsh pure-black/white halation.
+VideOK uses low-glare walnut-charcoal grounds (`#1d1a18`), smoked-umber rows (`#272320`), and soft oat-cream text (`#f0e9de`) with clean alignment, plain-language labels, and zero visual clutter.
 
-## Colors
+## Colors & Typography
 
-- **Primary:** Amber Ochre (`#d9944a`, hover `#e3a35d`) reserved strictly for primary CTAs (`+ Queue`, `Start with mic`, `Expand Full Stage`), active filter pills, active mic dot, and the 0–100 score numeral.
-- **Secondary:** Sage Moss (`#7ba382`, text `#a5cba9`) for `Queued` and `Up Next` readiness.
-- **Neutrals:** `#161311` (left rail), `#1d1a18` (ground), `#231f1c` (right rail), `#272320` (cards/search), `#2c2723` (queue rows), `#36302b` (hairline borders), `#f0e9de` / `#cfc3b4` / `#b8ac9d` / `#a39585` (warm text).
+- **Primary:** Amber Ochre (`#d9944a`, hover `#e3a35d`) for primary CTAs (`Queue`, `Search`, `Sing with Mic`, `Copy Invite Link`), active mic dot, and the centered `0–100` score numeral.
+- **Secondary:** Sage Moss (`#7ba382`, text `#a5cba9`) for `Queued`, `Next` wait indicators, and active room status.
+- **Font:** `Figtree` (`400`–`700` variable WOFF2, self-hosted in `public/fonts/`) with `tabular-nums` for durations, wait estimates, and scores.
 
-## Typography
+## Layout & Components
 
-**Font:** `Figtree` (`400`–`700` variable WOFF2, self-hosted in `public/fonts/`) with `tabular-nums` for durations, wait estimates, meter percentages, and the 0–100 score. Scale steps: `13px`, `14px`, `15px`, `16px`, `20px`, `24px`, `32px`, `56px`.
-
-## Layout, Elevation & Shapes
-
-Desktop uses a 3-zone grid (`228px minmax(0, 1fr) 360px`) collapsing to a single mobile column with a sticky mini-bar and bottom tabs (`44px+` tap targets). Surfaces rely on tonal layering and hairline `1px` borders with zero drop shadows or glow halos. The Warm Stage Halo (`radial-gradient(circle at 50% 35%, #34281e 0%, #241f1c 72%)`) stays strictly outside the official YouTube iframe.
+- **3-zone desktop shell:** Left navigation (`224px`), center search/results/stage (`1fr`), and pinned right `Up Next` queue (`344px`).
+- **Song rows:** Single-column horizontal rows (`thumbnail | title + artist | Play + Queue`) so every button aligns down one vertical edge.
+- **Centered Score Modal:** Pop-out overlay (`#231e1b` / `#382b20` warm halo) with count-up numeral and warm canvas confetti when a scored song finishes.
 
 ## Do's and Don'ts
 
-- **Do** keep the single YouTube player mounted across view changes and keep controls outside the iframe.
-- **Do** maintain `>= 4.5:1` text contrast and honor `prefers-reduced-motion`.
-- **Don't** use pure `#000000`/`#ffffff`, glow shadows, gradient text, side-tab borders, eyebrow kickers, nested cards, party mode, or song numbers.
+- **Do** keep one persistent YouTube player mounted on solo/host views and keep controls outside the iframe.
+- **Don't** add sample/preset songs, genre/category badges, pure `#000000`/`#ffffff`, glow shadows, nested bordered cards, or eyebrow kickers.

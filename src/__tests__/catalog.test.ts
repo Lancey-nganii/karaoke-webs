@@ -2,49 +2,49 @@ import { describe, expect, it } from "vitest";
 import { filterLocalCatalog } from "@/lib/catalog";
 import type { KaraokeTrack } from "@/lib/types";
 
-const SAMPLE_TRACKS: KaraokeTrack[] = [
+const TRACKS: KaraokeTrack[] = [
   {
-    videoId: "SAMPLEopm01",
+    videoId: "abc123DEF45",
     title: "Ang Huling El Bimbo",
     artist: "Eraserheads",
     channelId: "CH1",
-    channelTitle: "Sample OPM",
+    channelTitle: "CoversPH",
     durationSec: 334,
     thumbnailUrl: "",
     isOpm: true,
-    tags: ["OPM", "90s"],
+    tags: [],
     trustedChannel: true,
-    status: "sample",
+    status: "verified",
     verifiedAt: "2026-12-07T00:00:00.000Z",
     source: "catalog",
   },
   {
-    videoId: "SAMPLEint01",
+    videoId: "xyz123DEF45",
     title: "Huling",
     artist: "Some Other Artist",
     channelId: "CH2",
-    channelTitle: "Sample Intl",
+    channelTitle: "Sing King",
     durationSec: 210,
     thumbnailUrl: "",
     isOpm: false,
-    tags: ["Classics"],
+    tags: [],
     trustedChannel: false,
-    status: "sample",
+    status: "verified",
     verifiedAt: "2026-12-07T00:00:00.000Z",
     source: "catalog",
   },
   {
-    videoId: "SAMPLEint02",
+    videoId: "sen123DEF45",
     title: "Señorita",
     artist: "Shawn Mendes",
     channelId: "CH2",
-    channelTitle: "Sample Intl",
+    channelTitle: "Sing King",
     durationSec: 190,
     thumbnailUrl: "",
     isOpm: false,
-    tags: ["Duets"],
+    tags: [],
     trustedChannel: true,
-    status: "sample",
+    status: "verified",
     verifiedAt: "2026-12-07T00:00:00.000Z",
     source: "catalog",
   },
@@ -52,28 +52,19 @@ const SAMPLE_TRACKS: KaraokeTrack[] = [
 
 describe("filterLocalCatalog", () => {
   it("matches case, punctuation, and accent insensitively", () => {
-    const res = filterLocalCatalog(SAMPLE_TRACKS, "senorita", "All");
+    const res = filterLocalCatalog(TRACKS, "senorita");
     expect(res).toHaveLength(1);
-    expect(res[0].videoId).toBe("SAMPLEint02");
+    expect(res[0].videoId).toBe("sen123DEF45");
   });
 
   it("ranks exact title matches ahead of substring matches", () => {
-    const res = filterLocalCatalog(SAMPLE_TRACKS, "huling", "All");
+    const res = filterLocalCatalog(TRACKS, "huling");
     expect(res).toHaveLength(2);
-    expect(res[0].videoId).toBe("SAMPLEint01");
+    expect(res[0].videoId).toBe("xyz123DEF45");
   });
 
-  it("filters by OPM/mood and respects hidden video IDs", () => {
-    const opm = filterLocalCatalog(SAMPLE_TRACKS, "", "OPM");
-    expect(opm).toHaveLength(1);
-    expect(opm[0].videoId).toBe("SAMPLEopm01");
-
-    const hidden = filterLocalCatalog(
-      SAMPLE_TRACKS,
-      "",
-      "All",
-      new Set(["SAMPLEopm01"]),
-    );
-    expect(hidden).toHaveLength(2);
+  it("excludes hidden video IDs", () => {
+    const visible = filterLocalCatalog(TRACKS, "", new Set(["abc123DEF45"]));
+    expect(visible).toHaveLength(2);
   });
 });

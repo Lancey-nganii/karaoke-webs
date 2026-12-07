@@ -112,3 +112,63 @@ export interface ScoreResult {
   message: string;
   explanation: string;
 }
+
+export type RoomRole = "host" | "guest";
+
+export type RoomPlaybackState =
+  | "idle"
+  | "ready"
+  | "playing"
+  | "paused"
+  | "ended";
+
+export interface RoomMember {
+  id: number;
+  displayName: string;
+  role: RoomRole;
+  joinedAt: string;
+}
+
+export interface RoomQueueItem {
+  id: number;
+  position: number;
+  addedByMemberId: number | null;
+  addedByName: string;
+  createdAt: string;
+  track: KaraokeTrack;
+}
+
+export interface RoomSummary {
+  code: string;
+  name: string;
+  isLocked: boolean;
+  currentTrack: KaraokeTrack | null;
+  currentPlaybackState: RoomPlaybackState;
+  lastScore: number | null;
+  lastScoreTitle: string | null;
+  version: number;
+  expiresAt: string;
+}
+
+export type RoomStateResponse =
+  | {
+      status: "ok";
+      room: RoomSummary;
+      inviteToken?: string;
+      me: RoomMember;
+      members: RoomMember[];
+      queue: RoomQueueItem[];
+    }
+  | {
+      status: "unchanged";
+      version: number;
+    }
+  | {
+      status: "invite_valid";
+      roomName: string;
+      isLocked: boolean;
+    }
+  | {
+      status: "invite_required" | "removed" | "not_found" | "unconfigured" | "error";
+      message: string;
+    };

@@ -461,33 +461,33 @@ export function filterAndRankKaraokeResults(
 export function getRejectionMessage(reason: RejectionReason): string {
   switch (reason) {
     case "shorts_url":
-      return "YouTube Shorts links are not supported. Paste a full karaoke video link instead.";
+      return "Shorts can't be added. Try a full karaoke video link.";
     case "invalid_id":
-      return "That doesn't look like a valid YouTube video link.";
+      return "That doesn't look like a valid YouTube link.";
     case "not_found":
     case "not_public":
-      return "That YouTube video wasn't found or isn't public.";
+      return "That video wasn't found or isn't public.";
     case "not_embeddable":
-      return "That video doesn't allow playback inside other websites.";
+      return "That video can't be played here.";
     case "livestream":
-      return "Livestreams can't be loaded. Paste a finished karaoke video instead.";
+      return "Livestreams can't be added. Try a finished karaoke video.";
     case "region_blocked":
-      return "That video is restricted in this region.";
+      return "That video isn't available in this region.";
     case "too_short":
-      return "That video is shorter than 1:15 and looks like a clip rather than a full karaoke track.";
+      return "That video is too short to be a full karaoke song.";
     case "too_long":
-      return "That video is over 10 minutes (likely a medley or compilation). Only single karaoke tracks are allowed.";
+      return "That video is over 10 minutes. Pick a single song.";
     case "plain_lyrics":
-      return "That link looks like a regular lyric video with vocals, not a karaoke track.";
+      return "That looks like a regular lyric video, not karaoke.";
     case "blocked_keyword":
     case "missing_karaoke_signal":
-      return "That link doesn't appear to be a karaoke video. Only karaoke videos can appear here.";
+      return "Only karaoke videos can be added here.";
     case "unverified_no_api_key":
-      return "Can't verify pasted YouTube links while YOUTUBE_API_KEY isn't configured on the server.";
+      return "Link checking is temporarily unavailable.";
     case "quota_exceeded":
-      return "Daily YouTube verification quota is reached. Try again after midnight Pacific Time.";
+      return "Daily search limit reached. Try again later.";
     case "upstream_error":
     default:
-      return "Couldn't verify that YouTube video right now. Please try again.";
+      return "Couldn't check that link right now. Please try again.";
   }
 }

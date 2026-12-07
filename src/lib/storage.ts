@@ -1,4 +1,3 @@
-import type { CatalogFilter } from "./catalog";
 import type { KaraokeTrack, QueueItem } from "./types";
 
 const KEYS = {
@@ -6,13 +5,14 @@ const KEYS = {
   recents: "videok:recents:v1",
   hidden: "videok:hidden:v1",
   volume: "videok:volume:v1",
-  filter: "videok:filter:v1",
 } as const;
 
-const MAX_RECENTS = 12;
+const MAX_RECENTS = 8;
 
 function canUseStorage(): boolean {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+  return (
+    typeof window !== "undefined" && typeof window.localStorage !== "undefined"
+  );
 }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -37,7 +37,7 @@ function writeJson<T>(key: string, value: T): void {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Ignore storage quota / private-browsing errors cleanly.
+    // Ignore storage quota or private-browsing errors cleanly.
   }
 }
 
@@ -49,7 +49,8 @@ export function loadQueue(): QueueItem[] {
           item &&
           typeof item.queueId === "string" &&
           item.track &&
-          typeof item.track.videoId === "string",
+          typeof item.track.videoId === "string" &&
+          item.track.status === "verified",
       )
     : [];
 }
@@ -60,11 +61,18 @@ export function saveQueue(queue: QueueItem[]): void {
 
 export function loadRecents(): KaraokeTrack[] {
   const items = readJson<KaraokeTrack[]>(KEYS.recents, []);
-  return Array.isArray(items) ? items.slice(0, MAX_RECENTS) : [];
+  return Array.isArray(items)
+    ? items
+        .filter((item) => item && item.status === "verified")
+        .slice(0, MAX_RECENTS)
+    : [];
 }
 
 export function saveRecents(tracks: KaraokeTrack[]): void {
-  writeJson(KEYS.recents, tracks.slice(0, MAX_RECENTS));
+  writeJson(
+    KEYS.recents,
+    tracks.filter((item) => item.status === "verified").slice(0, MAX_RECENTS),
+  );
 }
 
 export function loadHiddenVideoIds(): string[] {
@@ -88,25 +96,6 @@ export function saveVolume(volume: number): void {
   writeJson(KEYS.volume, Math.max(0, Math.min(100, Math.round(volume))));
 }
 
-export function loadActiveFilter(): CatalogFilter {
-  const value = readJson<string>(KEYS.filter, "All");
-  if (
-    value === "All" ||
-    value === "OPM" ||
-    value === "Sing-Alongs" ||
-    value === "Duets" ||
-    value === "90s" ||
-    value === "Classics"
-  ) {
-    return value;
-  }
-  return "All";
-}
-
-export function saveActiveFilter(filter: CatalogFilter): void {
-  writeJson(KEYS.filter, filter);
-}
-
 export function clearAllLocalData(): void {
   if (!canUseStorage()) {
     return;
@@ -115,6 +104,7 @@ export function clearAllLocalData(): void {
     for (const key of Object.values(KEYS)) {
       window.localStorage.removeItem(key);
     }
+    window.localStorage.removeItem("videok:filter:v1");
   } catch {
     // Ignore storage access errors.
   }

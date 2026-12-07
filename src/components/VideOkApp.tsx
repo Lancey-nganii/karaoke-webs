@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ExternalLink, Sparkles } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, ExternalLink, Users } from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
-import { filterLocalCatalog, type CatalogFilter } from "@/lib/catalog";
+import { filterLocalCatalog } from "@/lib/catalog";
 import { MicController, type MicStatus } from "@/lib/scoring/mic-controller";
 import type { PitchFrameMeasurement } from "@/lib/scoring/mpm";
 import {
@@ -11,19 +12,16 @@ import {
   type PlayerPlaybackState,
 } from "@/lib/scoring/scorer";
 import {
-  loadActiveFilter,
   loadHiddenVideoIds,
   loadQueue,
   loadRecents,
   loadVolume,
-  saveActiveFilter,
   saveHiddenVideoIds,
   saveQueue,
   saveRecents,
   saveVolume,
 } from "@/lib/storage";
 import type {
-  CatalogManifest,
   KaraokeTrack,
   QueueItem,
   ScoreResult,
@@ -32,21 +30,14 @@ import type {
   VideoCheckApiResponse,
 } from "@/lib/types";
 import { parseYouTubeInput } from "@/lib/youtube-url";
+import { CreateRoomModal } from "./CreateRoomModal";
 import { MobileMiniBar } from "./MobileMiniBar";
 import { NavRail, type AppView } from "./NavRail";
-import { QueueRail } from "./QueueRail";
+import { QueueRail, type DisplayQueueItem } from "./QueueRail";
+import { ScoreModal } from "./ScoreModal";
 import { SearchBar } from "./SearchBar";
 import { SongCard } from "./SongCard";
 import { YouTubeStage } from "./YouTubeStage";
-
-const FILTER_OPTIONS: CatalogFilter[] = [
-  "All",
-  "OPM",
-  "Sing-Alongs",
-  "Duets",
-  "90s",
-  "Classics",
-];
 
 function createAttemptId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -57,41 +48,32 @@ function createAttemptId(): string {
 
 interface VideOkAppProps {
   initialCatalog: KaraokeTrack[];
-  initialManifest: CatalogManifest;
 }
 
-export function VideOkApp({
-  initialCatalog,
-  initialManifest,
-}: VideOkAppProps) {
+export function VideOkApp({ initialCatalog }: VideOkAppProps) {
+  const router = useRouter();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const togglePlayPauseRef = useRef<() => void>(() => undefined);
   const previousViewBeforeStageRef = useRef<AppView>("discover");
 
   const [activeView, setActiveView] = useState<AppView>("discover");
-  const [catalog, setCatalog] = useState<KaraokeTrack[]>(initialCatalog);
-  const [manifest] = useState<CatalogManifest>(initialManifest);
-  const [catalogRetryError, setCatalogRetryError] = useState(false);
+  const [showCreateRoom, setShowCreateRoom] = useState(false);
 
   const [query, setQuery] = useState("");
-  const [activeFilter, setActiveFilter] = useState<CatalogFilter>("All");
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [recents, setRecents] = useState<KaraokeTrack[]>([]);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [volume, setVolume] = useState<number>(85);
   const [hydrated, setHydrated] = useState(false);
 
-  // Remote search / pasted link verification state (fail-closed)
   const [isSearching, setIsSearching] = useState(false);
   const [liveResults, setLiveResults] = useState<KaraokeTrack[] | null>(null);
   const [liveSearchMeta, setLiveSearchMeta] = useState<{
     query: string;
     status: SearchApiResponse["status"] | "rejected_link";
     message?: string;
-    filteredOutCount?: number;
   } | null>(null);
 
-  // Active stage + attempt + mic/scorer state
   const [activeTrack, setActiveTrack] = useState<KaraokeTrack | null>(null);
   const [attemptId, setAttemptId] = useState<string>("init");
   const [hasChosenMode, setHasChosenMode] = useState(false);
@@ -125,13 +107,11 @@ export function VideOkApp({
   const hasChosenModeRef = useRef(hasChosenMode);
   hasChosenModeRef.current = hasChosenMode;
 
-  // Hydrate persisted client preferences once.
   useEffect(() => {
     setQueue(loadQueue());
     setRecents(loadRecents());
     setHiddenIds(loadHiddenVideoIds());
     setVolume(loadVolume());
-    setActiveFilter(loadActiveFilter());
     setHydrated(true);
   }, []);
 
@@ -160,13 +140,6 @@ export function VideOkApp({
   }, [volume, hydrated]);
 
   useEffect(() => {
-    if (hydrated) {
-      saveActiveFilter(activeFilter);
-    }
-  }, [activeFilter, hydrated]);
-
-  // Initialize MicController and guarantee cleanup on unmount.
-  useEffect(() => {
     const controller = new MicController({
       onStatusChange: (status, detail) => {
         setMicStatus(status);
@@ -177,7 +150,6 @@ export function VideOkApp({
         }
       },
       onMeasurement: (measurement: PitchFrameMeasurement) => {
-        // Scale RMS visually into 0..1 meter range for comfortable readability.
         const visualLevel = Math.min(1, Math.sqrt(measurement.rms) * 2.2);
         setMicMeterLevel(visualLevel);
         setMicClipped(measurement.clipped);
@@ -245,7 +217,7 @@ export function VideOkApp({
 
       setRecents((prev) => {
         const filtered = prev.filter((item) => item.videoId !== track.videoId);
-        return [track, ...filtered].slice(0, 12);
+        return [track, ...filtered].slice(0, 8);
       });
     },
     [ambientRms, stopMic],
@@ -260,7 +232,6 @@ export function VideOkApp({
     setScoreResult(null);
     const ok = await micControllerRef.current?.start();
     if (!ok) {
-      // Keep video playing cleanly even if permission is denied or mic is absent.
       setScoringMode("no_mic");
     }
   }, [activeTrack]);
@@ -337,7 +308,6 @@ export function VideOkApp({
     scorerRef.current = null;
   }, [stopMic]);
 
-  // Queue operations
   const queuedIds = useMemo(
     () => new Set(queue.map((item) => item.track.videoId)),
     [queue],
@@ -408,22 +378,6 @@ export function VideOkApp({
     setQueue([]);
   }, []);
 
-  // Retry loading static catalog JSON if ever needed.
-  const handleRetryCatalog = useCallback(async () => {
-    try {
-      const res = await fetch(`/catalog/${manifest.catalogFile}`);
-      if (!res.ok) {
-        throw new Error("Failed");
-      }
-      const tracks = (await res.json()) as KaraokeTrack[];
-      setCatalog(tracks);
-      setCatalogRetryError(false);
-    } catch {
-      setCatalogRetryError(true);
-    }
-  }, [manifest.catalogFile]);
-
-  // Submit search or gated YouTube URL check
   const handleSubmitSearch = useCallback(async () => {
     const trimmed = query.trim();
     if (!trimmed || isSearching) {
@@ -435,7 +389,6 @@ export function VideOkApp({
 
     try {
       if (parsed.kind !== "search_query") {
-        // Pasted URL path: strictly gated, fail closed!
         const res = await fetch(
           `/api/video?input=${encodeURIComponent(trimmed)}`,
         );
@@ -445,10 +398,8 @@ export function VideOkApp({
           setLiveSearchMeta({
             query: trimmed,
             status: "ok",
-            message: "Verified karaoke link ready to sing.",
           });
         } else {
-          // Strict fail-closed: clear remote results so zero non-karaoke video appears!
           setLiveResults([]);
           setLiveSearchMeta({
             query: trimmed,
@@ -459,9 +410,8 @@ export function VideOkApp({
         return;
       }
 
-      const opmFlag = activeFilter === "OPM" ? "1" : "0";
       const res = await fetch(
-        `/api/search?q=${encodeURIComponent(trimmed)}&opm=${opmFlag}`,
+        `/api/search?q=${encodeURIComponent(trimmed)}&opm=0`,
       );
       const data = (await res.json()) as SearchApiResponse;
       setLiveResults(data.results);
@@ -469,7 +419,6 @@ export function VideOkApp({
         query: trimmed,
         status: data.status,
         message: data.message,
-        filteredOutCount: data.filteredOutCount,
       });
     } catch {
       setLiveResults([]);
@@ -481,7 +430,7 @@ export function VideOkApp({
     } finally {
       setIsSearching(false);
     }
-  }, [query, isSearching, activeFilter]);
+  }, [query, isSearching]);
 
   const handleClearSearch = useCallback(() => {
     setQuery("");
@@ -489,18 +438,11 @@ export function VideOkApp({
     setLiveSearchMeta(null);
   }, []);
 
-  const handleHideTrack = useCallback((videoId: string) => {
-    setHiddenIds((prev) =>
-      prev.includes(videoId) ? prev : [...prev, videoId],
-    );
-  }, []);
-
-  // Filtered tracks for Discover view
   const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds]);
 
   const localFilteredTracks = useMemo(
-    () => filterLocalCatalog(catalog, query, activeFilter, hiddenSet),
-    [catalog, query, activeFilter, hiddenSet],
+    () => filterLocalCatalog(initialCatalog, query, hiddenSet),
+    [initialCatalog, query, hiddenSet],
   );
 
   const visibleLiveResults = useMemo(() => {
@@ -543,7 +485,6 @@ export function VideOkApp({
     }
   }, [activeView]);
 
-  // Global keyboard shortcuts: '/' focus search, 'Space' play/pause, 'F' full stage, 'Escape' exit full stage
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -561,7 +502,7 @@ export function VideOkApp({
         return;
       }
 
-      if (event.key === "Escape" && activeView === "stage" && !isEditing) {
+      if (event.key === "Escape" && activeView === "stage" && !isEditing && !scoreResult) {
         event.preventDefault();
         setActiveView(previousViewBeforeStageRef.current || "discover");
         return;
@@ -582,9 +523,10 @@ export function VideOkApp({
         event.code === "Space" &&
         !isEditing &&
         tag !== "button" &&
-        tag !== "a"
+        tag !== "a" &&
+        !scoreResult
       ) {
-        if (activeTrack?.status === "verified" && hasChosenMode) {
+        if (activeTrack && hasChosenMode) {
           event.preventDefault();
           togglePlayPauseRef.current();
         }
@@ -593,18 +535,36 @@ export function VideOkApp({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, activeTrack, hasChosenMode, handleToggleFullStage]);
+  }, [activeView, activeTrack, hasChosenMode, scoreResult, handleToggleFullStage]);
 
   const isStageView = activeView === "stage";
   const displayedTracks =
     visibleLiveResults !== null ? visibleLiveResults : localFilteredTracks;
+
+  const displayQueueItems: DisplayQueueItem[] = useMemo(
+    () =>
+      queue.map((item) => ({
+        id: item.queueId,
+        track: item.track,
+        canRemove: true,
+      })),
+    [queue],
+  );
+
+  const showLandingPrompt =
+    visibleLiveResults === null &&
+    displayedTracks.length === 0 &&
+    !isSearching &&
+    !activeTrack;
 
   return (
     <div className={`app-shell ${isStageView ? "app-shell--stage" : ""}`}>
       <NavRail
         activeView={activeView}
         queueCount={queue.length}
+        showStage
         onSelectView={handleSelectView}
+        onCreateRoom={() => setShowCreateRoom(true)}
       />
 
       <main
@@ -625,33 +585,6 @@ export function VideOkApp({
             onSubmit={handleSubmitSearch}
             onClear={handleClearSearch}
           />
-        )}
-
-        {manifest.isSample && (
-          <div className="notice-bar notice-bar--warm" role="note">
-            <span className="notice-lead">
-              <Sparkles size={16} color="#D9944A" aria-hidden="true" />
-              <span>
-                Starter sample catalog loaded ({catalog.length} sample tracks,{" "}
-                {manifest.verifiedTracks} synced live tracks). Live YouTube
-                search and pasted-link checking use{" "}
-                <code>YOUTUBE_API_KEY</code> on the server.
-              </span>
-            </span>
-          </div>
-        )}
-
-        {catalogRetryError && (
-          <div className="notice-bar notice-bar--error" role="alert">
-            <span>Could not refresh songbook catalog.</span>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={handleRetryCatalog}
-            >
-              Retry songbook
-            </button>
-          </div>
         )}
 
         {liveSearchMeta && liveSearchMeta.status !== "ok" && (
@@ -687,7 +620,7 @@ export function VideOkApp({
                 className="btn-ghost"
                 onClick={handleClearSearch}
               >
-                Back to local book
+                <span>Clear</span>
               </button>
             </div>
           </div>
@@ -695,171 +628,123 @@ export function VideOkApp({
 
         <YouTubeStage
           track={activeTrack}
-            attemptId={attemptId}
-            volume={volume}
-            isFullStage={isStageView}
-            hasChosenMode={hasChosenMode}
-            scoringMode={scoringMode}
-            micStatus={micStatus}
-            micMessage={micMessage}
-            micMeterLevel={micMeterLevel}
-            micClipped={micClipped}
-            micCalibrating={micCalibrating}
-            scoreResult={scoreResult}
-            hasNextInQueue={queue.length > 0}
-            hasAlternateVersions={alternateVersions.length > 0}
-            searchQuery={query}
-            onStartWithMic={handleStartWithMic}
-            onPlayWithoutScoring={handlePlayWithoutScoring}
-            onMicCheck={handleMicCheck}
-            onTurnOffMic={handleTurnOffMic}
-            onToggleFullStage={handleToggleFullStage}
-            onTryAnotherVersion={handleTryAnotherVersion}
-            onNextInQueue={handleNextInQueue}
-            onSingAgain={() => {
-              if (activeTrack) {
-                startFreshAttempt(activeTrack, "mic");
-                void micControllerRef.current?.start();
-              }
-            }}
-            onFindAnother={() => {
-              setActiveView("discover");
-              window.setTimeout(() => searchInputRef.current?.focus(), 0);
-            }}
-            onFinishSampleMicTest={() => finalizeCurrentTake(attemptId)}
-            onPlaybackTick={handlePlaybackTick}
-            onVideoEnded={finalizeCurrentTake}
-            onPlayerBroken={handlePlayerBroken}
-            registerTogglePlayPause={(fn) => {
-              togglePlayPauseRef.current = fn;
-            }}
+          attemptId={attemptId}
+          volume={volume}
+          isFullStage={isStageView}
+          hasChosenMode={hasChosenMode}
+          scoringMode={scoringMode}
+          micStatus={micStatus}
+          micMessage={micMessage}
+          micMeterLevel={micMeterLevel}
+          micClipped={micClipped}
+          micCalibrating={micCalibrating}
+          hasNextInQueue={queue.length > 0}
+          hasAlternateVersions={alternateVersions.length > 0}
+          searchQuery={query}
+          onStartWithMic={handleStartWithMic}
+          onPlayWithoutScoring={handlePlayWithoutScoring}
+          onMicCheck={handleMicCheck}
+          onTurnOffMic={handleTurnOffMic}
+          onToggleFullStage={handleToggleFullStage}
+          onTryAnotherVersion={handleTryAnotherVersion}
+          onNextInQueue={handleNextInQueue}
+          onPlaybackTick={handlePlaybackTick}
+          onVideoEnded={finalizeCurrentTake}
+          onPlayerBroken={handlePlayerBroken}
+          registerTogglePlayPause={(fn) => {
+            togglePlayPauseRef.current = fn;
+          }}
         />
 
         {activeView === "queue" && (
           <QueueRail
-            queue={queue}
-            starterPicks={catalog}
+            items={displayQueueItems}
+            canManageOrder
+            canClear
             isActiveMobilePanel
             onPlayNow={handlePlayFromQueue}
             onMove={handleMoveQueue}
             onRemove={handleRemoveQueue}
             onClear={handleClearQueue}
-            onQuickAdd={handleQueueToggle}
           />
         )}
 
         {activeView === "discover" && (
-          <section aria-label="Karaoke songbook">
-            <div className="section-head">
-              <div>
-                <h2 className="section-title">
-                  {visibleLiveResults !== null
-                    ? `Karaoke results for "${liveSearchMeta?.query || query}"`
-                    : "Karaoke Songbook"}
-                </h2>
-                <p className="section-sub tabular">
-                  {visibleLiveResults !== null
-                    ? `${displayedTracks.length} karaoke ${
-                        displayedTracks.length === 1 ? "video" : "videos"
-                      }${
-                        liveSearchMeta?.filteredOutCount
-                          ? ` · ${liveSearchMeta.filteredOutCount} non-karaoke filtered out`
-                          : ""
-                      }`
-                    : `${displayedTracks.length} ${
-                        displayedTracks.length === 1 ? "song" : "songs"
-                      } in local book`}
+          <section aria-label="Search results">
+            {showLandingPrompt && (
+              <div className="welcome-panel">
+                <h1 className="welcome-title">What do you want to sing?</h1>
+                <p className="welcome-copy">
+                  Search any song or artist, or paste a YouTube karaoke link
+                  above.
                 </p>
-              </div>
-
-              <div
-                className="filter-pills"
-                role="group"
-                aria-label="Filter songs by category"
-              >
-                {FILTER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    className={`filter-pill ${activeFilter === opt ? "filter-pill--active" : ""}`}
-                    aria-pressed={activeFilter === opt}
-                    onClick={() => {
-                      setActiveFilter(opt);
-                      if (visibleLiveResults !== null) {
-                        setLiveResults(null);
-                        setLiveSearchMeta(null);
-                      }
-                    }}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {isSearching ? (
-              <div
-                className="skeleton-grid"
-                style={{ marginTop: 14 }}
-                aria-label="Loading karaoke videos"
-              >
-                <div className="skeleton-card" />
-                <div className="skeleton-card" />
-                <div className="skeleton-card" />
-                <div className="skeleton-card" />
-              </div>
-            ) : displayedTracks.length === 0 ? (
-              <div className="notice-bar" style={{ marginTop: 14 }}>
-                <span>
-                  {visibleLiveResults !== null
-                    ? "No karaoke videos passed the filter for that search."
-                    : "No songs in the local book match that filter. Press Enter to search YouTube karaoke videos."}
-                </span>
-                <div className="notice-actions">
-                  {query.trim().length > 0 && visibleLiveResults === null && (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={handleSubmitSearch}
-                    >
-                      Search YouTube
-                    </button>
-                  )}
+                <div className="btn-row" style={{ justifyContent: "center" }}>
                   <button
                     type="button"
                     className="btn-secondary"
-                    onClick={() => {
-                      setActiveFilter("All");
-                      handleClearSearch();
-                    }}
+                    onClick={() => setShowCreateRoom(true)}
                   >
-                    Reset filters
+                    <Users size={16} aria-hidden="true" />
+                    <span>Start a Private Room</span>
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="song-grid" style={{ marginTop: 14 }}>
-                {displayedTracks.map((track) => (
-                  <SongCard
-                    key={track.videoId}
-                    track={track}
-                    isQueued={queuedIds.has(track.videoId)}
-                    isActive={activeTrack?.videoId === track.videoId}
-                    onQueueToggle={handleQueueToggle}
-                    onSingNow={(chosen) => startFreshAttempt(chosen)}
-                    onHide={handleHideTrack}
-                  />
-                ))}
-              </div>
             )}
 
+            {isSearching ? (
+              <div
+                className="skeleton-list"
+                aria-label="Searching karaoke videos"
+              >
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+                <div className="skeleton-card" />
+              </div>
+            ) : displayedTracks.length > 0 ? (
+              <>
+                <div className="section-head">
+                  <h2 className="section-title">
+                    {visibleLiveResults !== null ? "Results" : "Songbook"}
+                  </h2>
+                  <span className="section-sub tabular">
+                    {displayedTracks.length}{" "}
+                    {displayedTracks.length === 1 ? "song" : "songs"}
+                  </span>
+                </div>
+                <div className="song-list" style={{ marginTop: 12 }}>
+                  {displayedTracks.map((track) => (
+                    <SongCard
+                      key={track.videoId}
+                      track={track}
+                      isQueued={queuedIds.has(track.videoId)}
+                      isActive={activeTrack?.videoId === track.videoId}
+                      onQueueToggle={handleQueueToggle}
+                      onSingNow={(chosen) => startFreshAttempt(chosen)}
+                    />
+                  ))}
+                </div>
+              </>
+            ) : visibleLiveResults !== null && !liveSearchMeta?.message ? (
+              <div className="notice-bar">
+                <span>No karaoke videos found for that search.</span>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleClearSearch}
+                >
+                  Clear
+                </button>
+              </div>
+            ) : null}
+
             {recents.length > 0 && visibleLiveResults === null && (
-              <div style={{ marginTop: 28 }}>
+              <div style={{ marginTop: showLandingPrompt ? 32 : 28 }}>
                 <div className="section-head">
                   <h2 className="section-title">Recently Played</h2>
                 </div>
-                <div className="song-grid" style={{ marginTop: 12 }}>
-                  {recents.slice(0, 4).map((track) => (
+                <div className="song-list" style={{ marginTop: 12 }}>
+                  {recents.map((track) => (
                     <SongCard
                       key={`recent_${track.videoId}`}
                       track={track}
@@ -878,13 +763,13 @@ export function VideOkApp({
 
       {!isStageView && (
         <QueueRail
-          queue={queue}
-          starterPicks={catalog}
+          items={displayQueueItems}
+          canManageOrder
+          canClear
           onPlayNow={handlePlayFromQueue}
           onMove={handleMoveQueue}
           onRemove={handleRemoveQueue}
           onClear={handleClearQueue}
-          onQuickAdd={handleQueueToggle}
         />
       )}
 
@@ -893,6 +778,32 @@ export function VideOkApp({
           track={activeTrack}
           micStatus={micStatus}
           onOpenStage={() => handleSelectView("stage")}
+        />
+      )}
+
+      {scoreResult && (
+        <ScoreModal
+          result={scoreResult}
+          songTitle={activeTrack?.title}
+          hasNextInQueue={queue.length > 0}
+          onSingAgain={() => {
+            if (activeTrack) {
+              startFreshAttempt(activeTrack, "mic");
+              void micControllerRef.current?.start();
+            }
+          }}
+          onPlayNext={handleNextInQueue}
+          onClose={() => setScoreResult(null)}
+        />
+      )}
+
+      {showCreateRoom && (
+        <CreateRoomModal
+          onClose={() => setShowCreateRoom(false)}
+          onCreated={(code) => {
+            setShowCreateRoom(false);
+            router.push(`/room/${code}`);
+          }}
         />
       )}
     </div>
