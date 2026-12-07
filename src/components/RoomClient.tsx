@@ -135,6 +135,7 @@ export function RoomClient({
   const remoteLastTickMsRef = useRef<number | null>(null);
   const remoteScorerAttemptRef = useRef<string | null>(null);
   const submittedRemoteAttemptRef = useRef<string | null>(null);
+  const lastCheckpointVoicedRef = useRef<number>(0);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const playbackClockRef = useRef<{
@@ -738,6 +739,7 @@ export function RoomClient({
       remoteScorerAttemptRef.current = null;
       remoteLastTickMsRef.current = null;
       remoteClockSecRef.current = 0;
+      lastCheckpointVoicedRef.current = 0;
       return;
     }
 
@@ -746,6 +748,7 @@ export function RoomClient({
       remoteClockSecRef.current = 0;
       remoteLastTickMsRef.current = null;
       submittedRemoteAttemptRef.current = null;
+      lastCheckpointVoicedRef.current = 0;
       remoteScorerRef.current = new KaraokeTakeScorer({
         attemptId: roomAttemptId,
         videoId: track.videoId,
@@ -765,7 +768,7 @@ export function RoomClient({
       submittedRemoteAttemptRef.current = roomAttemptId;
       const finalized = remoteScorerRef.current.finalize();
       const url = `/api/rooms/${encodeURIComponent(code)}`;
-      const payload = JSON.stringify({ result: finalized });
+      const payload = JSON.stringify({ result: finalized, isFinal: true });
       const sendScore = async () => {
         const res = await fetch(url, {
           method: "PUT",
@@ -794,6 +797,42 @@ export function RoomClient({
     code,
     applySnapshot,
   ]);
+
+  // Periodically upload live scorable checkpoints while singing so the host has a score cached at 0ms when the song ends.
+  useEffect(() => {
+    if (
+      !isMyPhoneMic ||
+      !roomAttemptId ||
+      !currentVideoId ||
+      roomPlaybackState !== "playing"
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const scorer = remoteScorerRef.current;
+      if (!scorer || scorer.attemptId !== roomAttemptId) {
+        return;
+      }
+      if (submittedRemoteAttemptRef.current === roomAttemptId) {
+        return;
+      }
+      const voiced = scorer.getVoicedDurationSec();
+      if (voiced <= 0 || voiced === lastCheckpointVoicedRef.current) {
+        return;
+      }
+      const previewResult = scorer.preview();
+      if (!previewResult.scorable) {
+        return;
+      }
+      lastCheckpointVoicedRef.current = voiced;
+      void fetch(`/api/rooms/${encodeURIComponent(code)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ result: previewResult, isFinal: false }),
+      }).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [isMyPhoneMic, roomAttemptId, currentVideoId, roomPlaybackState, code]);
 
   const startHostTrackLocally = useCallback(
     async (track: KaraokeTrack) => {
@@ -1200,15 +1239,26 @@ export function RoomClient({
       finalizedAttemptRef.current = endedAttemptId;
 
       if (isUsingRemoteMicRef.current) {
-        if (lastSyncedPlaybackStateRef.current !== "ended") {
-          lastSyncedPlaybackStateRef.current = "ended";
-          void syncHostPatch({ currentPlaybackState: "ended" });
-        }
         const pending = roomPendingScoreRef.current;
-        if (pending.attemptId === endedAttemptId && pending.result) {
+        if (pending.attemptId === endedAttemptId && pending.result?.scorable) {
           setWaitingForRemoteScore(false);
           setScoreResult(pending.result);
+          const patch: {
+            currentPlaybackState: RoomPlaybackState;
+            lastScore?: number;
+            lastScoreTitle?: string | null;
+          } = { currentPlaybackState: "ended" };
+          if (pending.result.totalScore !== null) {
+            patch.lastScore = pending.result.totalScore;
+            patch.lastScoreTitle = currentTrackRef.current?.title ?? null;
+          }
+          lastSyncedPlaybackStateRef.current = "ended";
+          void syncHostPatch(patch);
         } else {
+          if (lastSyncedPlaybackStateRef.current !== "ended") {
+            lastSyncedPlaybackStateRef.current = "ended";
+            void syncHostPatch({ currentPlaybackState: "ended" });
+          }
           setWaitingForRemoteScore(true);
         }
         return;
@@ -1238,7 +1288,7 @@ export function RoomClient({
     [isHost, syncHostPatch],
   );
 
-  // When host is waiting for the linked phone's score, surface it right away on arrival (or fallback after 10s).
+  // When host is waiting for the linked phone's score, surface it right away on arrival (or fallback after 6s).
   const pendingScoreAttemptId = room?.pendingScoreAttemptId ?? null;
   const pendingScoreResult = room?.pendingScoreResult ?? null;
   useEffect(() => {
@@ -1273,6 +1323,11 @@ export function RoomClient({
     }
     const timer = window.setTimeout(() => {
       setWaitingForRemoteScore(false);
+      const existing = roomPendingScoreRef.current;
+      if (existing.attemptId === activeAttemptRef.current && existing.result) {
+        setScoreResult(existing.result);
+        return;
+      }
       setScoreResult({
         attemptId: activeAttemptRef.current,
         videoId: currentTrackRef.current?.videoId ?? "",
@@ -1288,7 +1343,7 @@ export function RoomClient({
         message: "Phone mic did not send a score in time.",
         explanation: "",
       });
-    }, 10000);
+    }, 6000);
     return () => window.clearTimeout(timer);
   }, [isHost, waitingForRemoteScore]);
 

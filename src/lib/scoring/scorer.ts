@@ -236,8 +236,12 @@ export class KaraokeTakeScorer {
     this.currentSegment = [];
   }
 
-  private computeSteadinessScore(): number {
-    if (this.segments.length === 0) {
+  getVoicedDurationSec(): number {
+    return this.voicedDurationSec;
+  }
+
+  private computeSteadinessScore(segments: VoicedFrame[][]): number {
+    if (segments.length === 0) {
       return 0;
     }
 
@@ -245,7 +249,7 @@ export class KaraokeTakeScorer {
     let totalDuration = 0;
     const halfWin = this.config.vibratoSmoothWindowSec / 2;
 
-    for (const seg of this.segments) {
+    for (const seg of segments) {
       const trim =
         seg.length > this.config.transitionTrimFrames * 2 + 2
           ? this.config.transitionTrimFrames
@@ -308,12 +312,12 @@ export class KaraokeTakeScorer {
     return totalDuration > 0 ? weightedSum / totalDuration : 0;
   }
 
-  private computeClarityScore(): number {
+  private computeClarityScore(segments: VoicedFrame[][]): number {
     let weightedSum = 0;
     let totalDuration = 0;
     const span = this.config.clarityCeiling - this.config.clarityFloor;
 
-    for (const seg of this.segments) {
+    for (const seg of segments) {
       for (const frame of seg) {
         const normalized = clamp(
           (frame.clarity - this.config.clarityFloor) / span,
@@ -328,19 +332,42 @@ export class KaraokeTakeScorer {
     return totalDuration > 0 ? weightedSum / totalDuration : 0;
   }
 
+  preview(): ScoreResult {
+    if (this.finalizedResult) {
+      return this.finalizedResult;
+    }
+
+    const segments = [...this.segments];
+    if (this.currentSegment.length > 0) {
+      const currentDur = this.currentSegment.reduce(
+        (acc, f) => acc + f.dtSec,
+        0,
+      );
+      if (currentDur >= this.config.minSegmentDurationSec) {
+        segments.push(this.currentSegment);
+      }
+    }
+
+    return this.evaluate(segments);
+  }
+
   finalize(): ScoreResult {
     if (this.finalizedResult) {
       return this.finalizedResult;
     }
 
     this.sealCurrentSegment();
+    this.finalizedResult = this.evaluate(this.segments);
+    return this.finalizedResult;
+  }
 
+  private evaluate(segments: VoicedFrame[][]): ScoreResult {
     const clippedRatio =
       this.activeFrames > 0 ? this.clippedFrames / this.activeFrames : 0;
     const bypassRatio = this.bypassedSec / this.durationSec;
 
     if (bypassRatio > this.config.maxSeekBypassRatio) {
-      this.finalizedResult = {
+      return {
         attemptId: this.attemptId,
         videoId: this.videoId,
         scorable: false,
@@ -349,17 +376,16 @@ export class KaraokeTakeScorer {
         clarityScore: null,
         voicedDurationSec: this.voicedDurationSec,
         phraseCount: this.phraseCount,
-        segmentCount: this.segments.length,
+        segmentCount: segments.length,
         clippedRatio,
         reason: "seek_bypassed",
         message: "Too much of the song was skipped to score this take.",
         explanation: this.config.scoreExplanation,
       };
-      return this.finalizedResult;
     }
 
     if (clippedRatio > this.config.maxClippedRatio) {
-      this.finalizedResult = {
+      return {
         attemptId: this.attemptId,
         videoId: this.videoId,
         scorable: false,
@@ -368,14 +394,13 @@ export class KaraokeTakeScorer {
         clarityScore: null,
         voicedDurationSec: this.voicedDurationSec,
         phraseCount: this.phraseCount,
-        segmentCount: this.segments.length,
+        segmentCount: segments.length,
         clippedRatio,
         reason: "excessive_clipping",
         message:
           "The microphone signal clipped too often. Try holding the mic slightly farther away or lowering input gain.",
         explanation: this.config.scoreExplanation,
       };
-      return this.finalizedResult;
     }
 
     if (this.voicedDurationSec < this.config.minVoicedDurationSec) {
@@ -389,7 +414,7 @@ export class KaraokeTakeScorer {
         reason === "excessive_noise"
           ? "Background noise made it hard to isolate a clear vocal tone. Try headphones or a quieter room."
           : "Not enough singing was detected during the song to build a reliable score.";
-      this.finalizedResult = {
+      return {
         attemptId: this.attemptId,
         videoId: this.videoId,
         scorable: false,
@@ -398,20 +423,19 @@ export class KaraokeTakeScorer {
         clarityScore: null,
         voicedDurationSec: this.voicedDurationSec,
         phraseCount: this.phraseCount,
-        segmentCount: this.segments.length,
+        segmentCount: segments.length,
         clippedRatio,
         reason,
         message,
         explanation: this.config.scoreExplanation,
       };
-      return this.finalizedResult;
     }
 
     if (
       this.phraseCount < this.config.minPhraseCount ||
-      this.segments.length === 0
+      segments.length === 0
     ) {
-      this.finalizedResult = {
+      return {
         attemptId: this.attemptId,
         videoId: this.videoId,
         scorable: false,
@@ -420,18 +444,17 @@ export class KaraokeTakeScorer {
         clarityScore: null,
         voicedDurationSec: this.voicedDurationSec,
         phraseCount: this.phraseCount,
-        segmentCount: this.segments.length,
+        segmentCount: segments.length,
         clippedRatio,
         reason: "insufficient_phrases",
         message:
           "Sing across several phrases so there is enough vocal input to score fairly.",
         explanation: this.config.scoreExplanation,
       };
-      return this.finalizedResult;
     }
 
-    const rawSteadiness = this.computeSteadinessScore();
-    const rawClarity = this.computeClarityScore();
+    const rawSteadiness = this.computeSteadinessScore(segments);
+    const rawClarity = this.computeClarityScore(segments);
     const total = Math.round(
       clamp(
         this.config.weights.steadiness * rawSteadiness +
@@ -441,7 +464,7 @@ export class KaraokeTakeScorer {
       ),
     );
 
-    this.finalizedResult = {
+    return {
       attemptId: this.attemptId,
       videoId: this.videoId,
       scorable: true,
@@ -450,12 +473,10 @@ export class KaraokeTakeScorer {
       clarityScore: Math.round(clamp(rawClarity, 0, 100)),
       voicedDurationSec: this.voicedDurationSec,
       phraseCount: this.phraseCount,
-      segmentCount: this.segments.length,
+      segmentCount: segments.length,
       clippedRatio,
       message: "Completed take",
       explanation: this.config.scoreExplanation,
     };
-
-    return this.finalizedResult;
   }
 }

@@ -618,5 +618,77 @@ describe("Private room API authorization", () => {
     );
     expect(okRoomPutRes.status).toBe(200);
     expect((await okRoomPutRes.json()).room.pendingScoreResult.totalScore).toBe(88);
+    expect(mockStore.submitRemoteMicScore).toHaveBeenLastCalledWith(
+      mockRoomRow,
+      guestMember,
+      { attemptId: "att_1", videoId: "dQw4w9WgXcQ", scorable: true, totalScore: 88 },
+      undefined,
+      true,
+    );
+
+    mockStore.submitRemoteMicScore.mockResolvedValueOnce({
+      status: "ok",
+      room: {
+        code: "ABCD2345",
+        name: "Living Room",
+        isLocked: false,
+        currentTrack: null,
+        currentPlaybackState: "playing",
+        lastScore: null,
+        lastScoreTitle: null,
+        activeMicMemberId: 20,
+        activeMicName: "Alex",
+        currentAttemptId: "att_1",
+        pendingScoreAttemptId: "att_1",
+        pendingScoreResult: {
+          attemptId: "att_1",
+          videoId: "dQw4w9WgXcQ",
+          scorable: true,
+          totalScore: 86,
+          steadinessScore: 88,
+          clarityScore: 83,
+          voicedDurationSec: 25,
+          phraseCount: 5,
+          segmentCount: 8,
+          clippedRatio: 0,
+          message: "Completed take",
+          explanation: "",
+        },
+        version: 8,
+        expiresAt: mockRoomRow.expires_at,
+      },
+      me: {
+        id: 20,
+        displayName: "Alex",
+        role: "guest",
+        joinedAt: guestMember.joined_at,
+      },
+      members: [],
+      queue: [],
+    });
+
+    const checkpointPutRes = await roomPut(
+      new Request("http://localhost/api/rooms/ABCD2345", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({
+          result: { attemptId: "att_1", videoId: "dQw4w9WgXcQ", scorable: true, totalScore: 86 },
+          isFinal: false,
+        }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(checkpointPutRes.status).toBe(200);
+    expect((await checkpointPutRes.json()).room.lastScore).toBeNull();
+    expect(mockStore.submitRemoteMicScore).toHaveBeenLastCalledWith(
+      mockRoomRow,
+      guestMember,
+      { attemptId: "att_1", videoId: "dQw4w9WgXcQ", scorable: true, totalScore: 86 },
+      undefined,
+      false,
+    );
   });
 });

@@ -310,4 +310,42 @@ describe("Local scoring engine (MPM + KaraokeTakeScorer)", () => {
     expect(first.reason).toBe("seek_bypassed");
     expect(second).toEqual(first);
   });
+
+  it("supports non-destructive preview snapshots mid-take and converges on finalize", () => {
+    const phrase = renderToneSegment({
+      durationSec: 2.0,
+      baseHz: 330,
+      amplitude: 0.25,
+    });
+    const gap = renderSilence(0.5);
+    const partial = concatBuffers([phrase, gap, phrase, gap, phrase, gap, phrase]);
+    const scorer = runBufferThroughScorer(partial, 18);
+
+    const voicedBeforePreview = scorer.getVoicedDurationSec();
+    const livePreview = scorer.preview();
+    expect(livePreview.scorable).toBe(true);
+    expect(scorer.getVoicedDurationSec()).toBe(voicedBeforePreview);
+
+    // Feeding additional frames after preview() still updates the take normally.
+    const extraStartSec = partial.length / SAMPLE_RATE;
+    for (let start = 0; start + FRAME_SIZE <= phrase.length; start += HOP_SIZE) {
+      const frame = phrase.subarray(start, start + FRAME_SIZE);
+      const measurement = analyzePitchFrame(frame, SAMPLE_RATE);
+      scorer.pushFrame({
+        attemptId: "test-attempt",
+        videoId: "TESTvideo01",
+        playbackTimeSec: extraStartSec + (start + FRAME_SIZE / 2) / SAMPLE_RATE,
+        playbackState: "playing",
+        pitchHz: measurement.pitchHz,
+        clarity: measurement.clarity,
+        rms: measurement.rms,
+        clipped: measurement.clipped,
+      });
+    }
+
+    expect(scorer.getVoicedDurationSec()).toBeGreaterThan(voicedBeforePreview);
+    const previewRightBeforeFinalize = scorer.preview();
+    const finalized = scorer.finalize();
+    expect(finalized).toEqual(previewRightBeforeFinalize);
+  });
 });

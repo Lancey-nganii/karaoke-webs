@@ -162,9 +162,9 @@ export async function PUT(
     return gate.response;
   }
 
-  let body: { result?: unknown } = {};
+  let body: { result?: unknown; isFinal?: unknown } = {};
   try {
-    body = (await request.json()) as { result?: unknown };
+    body = (await request.json()) as { result?: unknown; isFinal?: unknown };
   } catch {
     body = {};
   }
@@ -180,11 +180,15 @@ export async function PUT(
     );
   }
 
+  const isFinal = body.isFinal !== false;
+
   try {
     const snapshot = await submitRemoteMicScore(
       gate.room,
       gate.member,
       body.result,
+      undefined,
+      isFinal,
     );
     return NextResponse.json(snapshot, {
       status: 200,

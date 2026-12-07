@@ -925,6 +925,7 @@ export async function submitRemoteMicScore(
   actor: MemberRow,
   rawResult: unknown,
   db: SupabaseClient = getSupabaseAdmin(),
+  isFinal = true,
 ): Promise<Extract<RoomStateResponse, { status: "ok" }>> {
   if (room.active_mic_member_id !== actor.id) {
     throw new RoomStoreError(
@@ -949,10 +950,6 @@ export async function submitRemoteMicScore(
     return loadRoomSnapshot(room, actor, db);
   }
 
-  if (room.pending_score_attempt_id === rawAttemptId) {
-    return loadRoomSnapshot(room, actor, db);
-  }
-
   const sanitized = sanitizeRemoteScoreResult(
     rawResult,
     currentAttemptId,
@@ -966,7 +963,7 @@ export async function submitRemoteMicScore(
     updated_at: new Date().toISOString(),
   };
 
-  if (sanitized.scorable && sanitized.totalScore !== null) {
+  if (isFinal && sanitized.scorable && sanitized.totalScore !== null) {
     updates.last_score = sanitized.totalScore;
     updates.last_score_title = room.current_track.title;
   }
