@@ -133,6 +133,8 @@ export function RoomClient({
   }>({ attemptId: "init", videoId: "", timeSec: 0, state: "unstarted" });
 
   const versionRef = useRef<number | null>(null);
+  const hasRoomRef = useRef(false);
+  const pollInFlightRef = useRef(false);
   const lastSyncedVideoIdRef = useRef<string | null>(null);
   const lastSyncedPlaybackStateRef = useRef<RoomPlaybackState>("idle");
   const activeAttemptRef = useRef(attemptId);
@@ -141,12 +143,28 @@ export function RoomClient({
   scoringModeRef.current = scoringMode;
   const hasChosenModeRef = useRef(hasChosenMode);
   hasChosenModeRef.current = hasChosenMode;
+  const ambientRmsRef = useRef(ambientRms);
+  ambientRmsRef.current = ambientRms;
+  const currentTrackRef = useRef<KaraokeTrack | null>(null);
+  currentTrackRef.current = room?.currentTrack ?? null;
   const isHost = me?.role === "host";
 
   const applySnapshot = useCallback(
     (snap: Extract<RoomStateResponse, { status: "ok" }>) => {
       versionRef.current = snap.room.version;
-      setRoom(snap.room);
+      hasRoomRef.current = true;
+      setRoom((prev) => {
+        const prevTrack = prev?.currentTrack ?? null;
+        const nextTrack = snap.room.currentTrack ?? null;
+        const sameTrack =
+          prevTrack !== null &&
+          nextTrack !== null &&
+          prevTrack.videoId === nextTrack.videoId &&
+          prevTrack.title === nextTrack.title &&
+          prevTrack.artist === nextTrack.artist &&
+          prevTrack.durationSec === nextTrack.durationSec;
+        return sameTrack ? { ...snap.room, currentTrack: prevTrack } : snap.room;
+      });
       setInviteToken(snap.inviteToken);
       setMe(snap.me);
       setMembers(snap.members);
@@ -165,6 +183,13 @@ export function RoomClient({
           message: "Private rooms are unavailable right now.",
         });
         return;
+      }
+
+      if (useSince && pollInFlightRef.current) {
+        return;
+      }
+      if (useSince) {
+        pollInFlightRef.current = true;
       }
 
       const params = new URLSearchParams();
@@ -193,6 +218,7 @@ export function RoomClient({
             isLocked: data.isLocked,
           });
         } else {
+          hasRoomRef.current = false;
           setRoom(null);
           setMe(null);
           setGateState({
@@ -201,17 +227,20 @@ export function RoomClient({
           });
         }
       } catch {
-        if (!room) {
+        if (!hasRoomRef.current) {
           setGateState({
             kind: "error",
             message: "Could not load this room right now.",
           });
         }
       } finally {
+        if (useSince) {
+          pollInFlightRef.current = false;
+        }
         setLoading(false);
       }
     },
-    [code, initialInvite, roomsConfigured, applySnapshot, room],
+    [code, initialInvite, roomsConfigured, applySnapshot],
   );
 
   // Initial load + conditional polling every 2.5s while visible.
@@ -219,8 +248,9 @@ export function RoomClient({
     void fetchRoomState(false);
   }, [fetchRoomState]);
 
+  const isJoined = me !== null;
   useEffect(() => {
-    if (!me) {
+    if (!isJoined) {
       return;
     }
 
@@ -243,7 +273,7 @@ export function RoomClient({
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
     };
-  }, [me, fetchRoomState]);
+  }, [isJoined, fetchRoomState]);
 
   // Initialize local mic controller for the host only.
   useEffect(() => {
@@ -325,44 +355,52 @@ export function RoomClient({
     [code, applySnapshot],
   );
 
+  const resetHostAttempt = useCallback(
+    (track: KaraokeTrack) => {
+      const nextAttemptId = createAttemptId();
+      setAttemptId(nextAttemptId);
+      setScoreResult(null);
+      setMicMessage(null);
+      setHasChosenMode(false);
+      stopMic();
+      lastSyncedPlaybackStateRef.current = "ready";
+      playbackClockRef.current = {
+        attemptId: nextAttemptId,
+        videoId: track.videoId,
+        timeSec: 0,
+        state: "unstarted",
+      };
+      scorerRef.current = new KaraokeTakeScorer({
+        attemptId: nextAttemptId,
+        videoId: track.videoId,
+        durationSec: track.durationSec,
+        ambientRms: ambientRmsRef.current,
+      });
+    },
+    [stopMic],
+  );
+
   // Whenever host's currentTrack changes (including from Play Now in queue), reset local attempt/scorer.
   const currentTrack = room?.currentTrack ?? null;
+  const currentVideoId = currentTrack?.videoId ?? null;
   useEffect(() => {
     if (!isHost) {
       return;
     }
-    const nextVideoId = currentTrack?.videoId ?? null;
-    if (lastSyncedVideoIdRef.current === nextVideoId) {
+    if (lastSyncedVideoIdRef.current === currentVideoId) {
       return;
     }
-    lastSyncedVideoIdRef.current = nextVideoId;
+    lastSyncedVideoIdRef.current = currentVideoId;
 
-    if (!currentTrack) {
+    const track = currentTrackRef.current;
+    if (!track) {
       stopMic();
       scorerRef.current = null;
       return;
     }
 
-    const nextAttemptId = createAttemptId();
-    setAttemptId(nextAttemptId);
-    setScoreResult(null);
-    setMicMessage(null);
-    setHasChosenMode(false);
-    stopMic();
-    lastSyncedPlaybackStateRef.current = "ready";
-    playbackClockRef.current = {
-      attemptId: nextAttemptId,
-      videoId: currentTrack.videoId,
-      timeSec: 0,
-      state: "unstarted",
-    };
-    scorerRef.current = new KaraokeTakeScorer({
-      attemptId: nextAttemptId,
-      videoId: currentTrack.videoId,
-      durationSec: currentTrack.durationSec,
-      ambientRms,
-    });
-  }, [isHost, currentTrack, ambientRms, stopMic]);
+    resetHostAttempt(track);
+  }, [isHost, currentVideoId, stopMic, resetHostAttempt]);
 
   const startHostTrackLocally = useCallback(
     async (track: KaraokeTrack, autoStartMode?: ScoringMode) => {
@@ -559,7 +597,14 @@ export function RoomClient({
       );
       const data = (await res.json()) as RoomStateResponse;
       if (data.status === "ok") {
+        const nextTrack = data.room.currentTrack;
+        const sameVideo =
+          nextTrack !== null &&
+          nextTrack.videoId === lastSyncedVideoIdRef.current;
         applySnapshot(data);
+        if (sameVideo && nextTrack) {
+          resetHostAttempt(nextTrack);
+        }
       }
     } finally {
       setRoomBusy(false);
@@ -587,7 +632,14 @@ export function RoomClient({
       );
       const data = (await res.json()) as RoomStateResponse;
       if (data.status === "ok") {
+        const nextTrack = data.room.currentTrack;
+        const sameVideo =
+          nextTrack !== null &&
+          nextTrack.videoId === lastSyncedVideoIdRef.current;
         applySnapshot(data);
+        if (sameVideo && nextTrack) {
+          resetHostAttempt(nextTrack);
+        }
       }
     } finally {
       setRoomBusy(false);
@@ -606,7 +658,14 @@ export function RoomClient({
       );
       const data = (await res.json()) as RoomStateResponse;
       if (data.status === "ok") {
+        const nextTrack = data.room.currentTrack;
+        const sameVideo =
+          nextTrack !== null &&
+          nextTrack.videoId === lastSyncedVideoIdRef.current;
         applySnapshot(data);
+        if (sameVideo && nextTrack) {
+          resetHostAttempt(nextTrack);
+        }
       }
     } finally {
       setRoomBusy(false);
@@ -625,7 +684,14 @@ export function RoomClient({
       );
       const data = (await res.json()) as RoomStateResponse;
       if (data.status === "ok") {
+        const nextTrack = data.room.currentTrack;
+        const sameVideo =
+          nextTrack !== null &&
+          nextTrack.videoId === lastSyncedVideoIdRef.current;
         applySnapshot(data);
+        if (sameVideo && nextTrack) {
+          resetHostAttempt(nextTrack);
+        }
       }
     } finally {
       setRoomBusy(false);
@@ -656,7 +722,11 @@ export function RoomClient({
             ? "paused"
             : state === "ended"
               ? "ended"
-              : "ready";
+              : state === "buffering"
+                ? lastSyncedPlaybackStateRef.current === "idle"
+                  ? "ready"
+                  : lastSyncedPlaybackStateRef.current
+                : "ready";
 
       if (isHost && lastSyncedPlaybackStateRef.current !== mapped) {
         lastSyncedPlaybackStateRef.current = mapped;

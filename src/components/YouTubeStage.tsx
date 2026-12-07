@@ -179,8 +179,10 @@ export function YouTubeStage({
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
 
+  const videoId = track?.videoId ?? null;
   const attemptRef = useRef(attemptId);
   attemptRef.current = attemptId;
+  const startedAttemptRef = useRef<string | null>(null);
   const trackRef = useRef(track);
   trackRef.current = track;
   const volumeRef = useRef(volume);
@@ -200,7 +202,9 @@ export function YouTubeStage({
   }, [attemptId]);
 
   useEffect(() => {
-    if (!track) {
+    if (!videoId) {
+      startedAttemptRef.current = null;
+      mountedVideoIdRef.current = null;
       if (playerRef.current) {
         try {
           playerRef.current.stopVideo();
@@ -212,7 +216,7 @@ export function YouTubeStage({
     }
 
     let cancelled = false;
-    const targetVideoId = track.videoId;
+    const targetVideoId = videoId;
 
     loadYouTubeIframeApi()
       .then((YT) => {
@@ -309,7 +313,7 @@ export function YouTubeStage({
     return () => {
       cancelled = true;
     };
-  }, [track]);
+  }, [videoId]);
 
   useEffect(() => {
     if (playerRef.current) {
@@ -322,17 +326,20 @@ export function YouTubeStage({
   }, [volume]);
 
   useEffect(() => {
-    if (!track || !hasChosenMode || !playerReady) {
+    if (!videoId || !hasChosenMode || !playerReady) {
+      return;
+    }
+    if (startedAttemptRef.current === attemptId) {
       return;
     }
     const player = playerRef.current;
     if (!player) {
       return;
     }
+    startedAttemptRef.current = attemptId;
     try {
-      mountedVideoIdRef.current = track.videoId;
-      player.loadVideoById(track.videoId);
-      player.playVideo();
+      mountedVideoIdRef.current = videoId;
+      player.loadVideoById(videoId);
     } catch {
       setAutoplayBlocked(true);
     }
@@ -346,13 +353,13 @@ export function YouTubeStage({
       } catch {
         // Ignore state check errors.
       }
-    }, 1800);
+    }, 3500);
 
     return () => window.clearTimeout(checkTimer);
-  }, [track, attemptId, hasChosenMode, playerReady]);
+  }, [videoId, attemptId, hasChosenMode, playerReady]);
 
   useEffect(() => {
-    if (!track || playbackState !== "playing") {
+    if (!videoId || playbackState !== "playing") {
       return;
     }
     const timer = window.setInterval(() => {
@@ -365,7 +372,7 @@ export function YouTubeStage({
         setCurrentTimeSec(t);
         callbacksRef.current.onPlaybackTick(
           attemptRef.current,
-          track.videoId,
+          videoId,
           t,
           "playing",
         );
@@ -374,7 +381,7 @@ export function YouTubeStage({
       }
     }, 100);
     return () => window.clearInterval(timer);
-  }, [track, playbackState]);
+  }, [videoId, playbackState]);
 
   useEffect(() => {
     return () => {
@@ -386,20 +393,27 @@ export function YouTubeStage({
         }
         playerRef.current = null;
       }
+      startedAttemptRef.current = null;
+      mountedVideoIdRef.current = null;
       setPlayerReady(false);
     };
   }, []);
 
   const handleTogglePlayPause = () => {
     const player = playerRef.current;
-    if (!player || !track) {
+    if (!player || !videoId) {
       return;
     }
     try {
       if (playbackState === "playing") {
         player.pauseVideo();
       } else {
-        player.playVideo();
+        if (mountedVideoIdRef.current !== videoId) {
+          mountedVideoIdRef.current = videoId;
+          player.loadVideoById(videoId);
+        } else {
+          player.playVideo();
+        }
         setAutoplayBlocked(false);
       }
     } catch {
@@ -412,11 +426,17 @@ export function YouTubeStage({
   });
 
   const handleTapToPlay = () => {
-    if (!playerRef.current) {
+    const player = playerRef.current;
+    if (!player) {
       return;
     }
     try {
-      playerRef.current.playVideo();
+      if (videoId && mountedVideoIdRef.current !== videoId) {
+        mountedVideoIdRef.current = videoId;
+        player.loadVideoById(videoId);
+      } else {
+        player.playVideo();
+      }
       setAutoplayBlocked(false);
     } catch {
       // Ignore play error.
