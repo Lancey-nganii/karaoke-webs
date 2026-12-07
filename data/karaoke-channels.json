@@ -1,0 +1,40 @@
+{
+  "notes": "Allowlisted dedicated karaoke channels. Add or remove channels here and run `npm run catalog:sync` with YOUTUBE_API_KEY configured to resolve channelId and rebuild the verified catalog.",
+  "channels": [
+    {
+      "label": "CoversPH",
+      "handle": "@CoversPH",
+      "isOpm": true,
+      "defaultTags": ["OPM", "Sing-Alongs"],
+      "notes": "Dedicated OPM karaoke and minus-one channel"
+    },
+    {
+      "label": "Atomic Karaoke",
+      "handle": "@AtomicKaraoke",
+      "isOpm": true,
+      "defaultTags": ["OPM", "Classics"],
+      "notes": "OPM and classic karaoke tracks"
+    },
+    {
+      "label": "Sing King",
+      "handle": "@SingKingKaraoke",
+      "isOpm": false,
+      "defaultTags": ["Sing-Alongs"],
+      "notes": "Dedicated international karaoke channel"
+    },
+    {
+      "label": "KaraFun Karaoke",
+      "handle": "@karafun",
+      "isOpm": false,
+      "defaultTags": ["Sing-Alongs", "Classics"],
+      "notes": "Dedicated international karaoke channel"
+    },
+    {
+      "label": "Karaoke Version",
+      "handle": "@KaraokeVersion",
+      "isOpm": false,
+      "defaultTags": ["Classics"],
+      "notes": "Dedicated instrumental and karaoke channel"
+    }
+  ]
+}
