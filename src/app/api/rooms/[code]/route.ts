@@ -17,6 +17,7 @@ import {
   deleteRoom,
   findActiveRoomByCode,
   loadRoomSnapshot,
+  submitRemoteMicScore,
   updateRoomHost,
 } from "@/lib/room-store";
 import { isRoomsConfigured } from "@/lib/supabase-server";
@@ -142,6 +143,49 @@ export async function PATCH(
 
   try {
     const snapshot = await updateRoomHost(gate.room, gate.member, body);
+    return NextResponse.json(snapshot, {
+      status: 200,
+      headers: NO_STORE_HEADERS,
+    });
+  } catch (error) {
+    return mapRoomErrorResponse(error);
+  }
+}
+
+export async function PUT(
+  request: Request,
+  context: { params: Promise<{ code: string }> },
+): Promise<NextResponse> {
+  const { code } = await context.params;
+  const gate = await requireActiveRoomAndMember(request, code);
+  if (!gate.ok) {
+    return gate.response;
+  }
+
+  let body: { result?: unknown } = {};
+  try {
+    body = (await request.json()) as { result?: unknown };
+  } catch {
+    body = {};
+  }
+
+  if (
+    !body.result ||
+    typeof body.result !== "object" ||
+    Array.isArray(body.result)
+  ) {
+    return NextResponse.json(
+      { status: "error", message: "Invalid score payload." },
+      { status: 400, headers: NO_STORE_HEADERS },
+    );
+  }
+
+  try {
+    const snapshot = await submitRemoteMicScore(
+      gate.room,
+      gate.member,
+      body.result,
+    );
     return NextResponse.json(snapshot, {
       status: 200,
       headers: NO_STORE_HEADERS,

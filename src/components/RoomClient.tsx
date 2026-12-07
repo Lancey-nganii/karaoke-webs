@@ -13,11 +13,11 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   Check,
-  Copy,
   LogOut,
   Mic,
   MicOff,
   Music2,
+  QrCode,
   Settings,
   Smartphone,
   Users,
@@ -42,6 +42,7 @@ import type {
   VideoCheckApiResponse,
 } from "@/lib/types";
 import { parseYouTubeInput } from "@/lib/youtube-url";
+import { InviteQrModal } from "./InviteQrModal";
 import { MobileMiniBar } from "./MobileMiniBar";
 import { BrandLogo, NavRail, type AppView } from "./NavRail";
 import { QueueRail, type DisplayQueueItem } from "./QueueRail";
@@ -102,6 +103,7 @@ export function RoomClient({
 
   const [activeView, setActiveView] = useState<AppView>("discover");
   const [showSettings, setShowSettings] = useState(false);
+  const [showInviteQr, setShowInviteQr] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [roomBusy, setRoomBusy] = useState(false);
 
@@ -210,7 +212,7 @@ export function RoomClient({
   );
 
   const fetchRoomState = useCallback(
-    async (useSince = false) => {
+    async (useSince = false, dedupe = useSince) => {
       if (!roomsConfigured) {
         setLoading(false);
         setGateState({
@@ -220,10 +222,10 @@ export function RoomClient({
         return;
       }
 
-      if (useSince && pollInFlightRef.current) {
+      if (dedupe && pollInFlightRef.current) {
         return;
       }
-      if (useSince) {
+      if (dedupe) {
         pollInFlightRef.current = true;
       }
 
@@ -269,7 +271,7 @@ export function RoomClient({
           });
         }
       } finally {
-        if (useSince) {
+        if (dedupe) {
           pollInFlightRef.current = false;
         }
         setLoading(false);
@@ -278,41 +280,76 @@ export function RoomClient({
     [code, initialInvite, roomsConfigured, applySnapshot],
   );
 
-  // Initial load + conditional polling every 2.5s while visible.
+  // Initial load + adaptive polling while visible.
   useEffect(() => {
     void fetchRoomState(false);
   }, [fetchRoomState]);
 
   const isJoined = me !== null;
-  const fastSync = isUsingRemoteMic || isMyPhoneMic;
   useEffect(() => {
     if (!isJoined) {
       return;
     }
 
-    const timer = window.setInterval(
-      () => {
-        if (!document.hidden) {
-          void fetchRoomState(true);
+    let cancelled = false;
+    let timer = 0;
+
+    const getPollDelay = () => {
+      if (isHost && waitingForRemoteScore) {
+        return 350;
+      }
+      if (isMyPhoneMic && roomPlaybackStateRef.current === "playing") {
+        const dur = currentTrackRef.current?.durationSec ?? 0;
+        const nearEnd = dur > 0 && remoteClockSecRef.current >= dur - 12;
+        return nearEnd ? 400 : 1000;
+      }
+      if (isUsingRemoteMic || isMyPhoneMic) {
+        return 1000;
+      }
+      return 2500;
+    };
+
+    const scheduleNext = (delayMs: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        if (cancelled) {
+          return;
         }
-      },
-      fastSync ? 1000 : 2500,
-    );
+        if (!document.hidden) {
+          const forceFull = isHost && waitingForRemoteScore;
+          await fetchRoomState(!forceFull, true);
+        }
+        if (!cancelled) {
+          scheduleNext(getPollDelay());
+        }
+      }, delayMs);
+    };
+
+    scheduleNext(isHost && waitingForRemoteScore ? 300 : getPollDelay());
 
     const onWake = () => {
       if (!document.hidden) {
-        void fetchRoomState(true);
+        const forceFull = isHost && waitingForRemoteScore;
+        void fetchRoomState(!forceFull, true);
       }
     };
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
 
     return () => {
-      window.clearInterval(timer);
+      cancelled = true;
+      window.clearTimeout(timer);
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
     };
-  }, [isJoined, fastSync, fetchRoomState]);
+  }, [
+    isJoined,
+    isHost,
+    isUsingRemoteMic,
+    isMyPhoneMic,
+    waitingForRemoteScore,
+    fetchRoomState,
+  ]);
 
   // Initialize local mic controller for the host only when no remote phone mic is linked.
   useEffect(() => {
@@ -727,18 +764,27 @@ export function RoomClient({
     ) {
       submittedRemoteAttemptRef.current = roomAttemptId;
       const finalized = remoteScorerRef.current.finalize();
-      void fetch(`/api/rooms/${encodeURIComponent(code)}/mic`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ result: finalized }),
-      })
-        .then((res) => res.json() as Promise<RoomStateResponse>)
-        .then((data) => {
-          if (data.status === "ok") {
-            applySnapshot(data);
-          }
-        })
-        .catch(() => undefined);
+      const url = `/api/rooms/${encodeURIComponent(code)}`;
+      const payload = JSON.stringify({ result: finalized });
+      const sendScore = async () => {
+        const res = await fetch(url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+        });
+        if (!res.ok && res.status >= 500) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as RoomStateResponse;
+        if (data.status === "ok") {
+          applySnapshot(data);
+        }
+      };
+      void sendScore().catch(() => {
+        window.setTimeout(() => {
+          void sendScore().catch(() => undefined);
+        }, 400);
+      });
     }
   }, [
     isMyPhoneMic,
@@ -1192,23 +1238,31 @@ export function RoomClient({
     [isHost, syncHostPatch],
   );
 
-  // When host is waiting for the linked phone's score, surface it right away on arrival (or fallback after 4.5s).
+  // When host is waiting for the linked phone's score, surface it right away on arrival (or fallback after 10s).
   const pendingScoreAttemptId = room?.pendingScoreAttemptId ?? null;
   const pendingScoreResult = room?.pendingScoreResult ?? null;
   useEffect(() => {
-    if (!isHost || !waitingForRemoteScore) {
+    if (
+      !isHost ||
+      pendingScoreAttemptId !== activeAttemptRef.current ||
+      !pendingScoreResult
+    ) {
       return;
     }
-    if (
-      pendingScoreAttemptId === activeAttemptRef.current &&
-      pendingScoreResult
-    ) {
+    const isReplacingFallback =
+      scoreResult !== null &&
+      !scoreResult.scorable &&
+      scoreResult.reason === "mic_unavailable" &&
+      scoreResult.attemptId === activeAttemptRef.current;
+
+    if (waitingForRemoteScore || isReplacingFallback) {
       setWaitingForRemoteScore(false);
       setScoreResult(pendingScoreResult);
     }
   }, [
     isHost,
     waitingForRemoteScore,
+    scoreResult,
     pendingScoreAttemptId,
     pendingScoreResult,
   ]);
@@ -1234,7 +1288,7 @@ export function RoomClient({
         message: "Phone mic did not send a score in time.",
         explanation: "",
       });
-    }, 4500);
+    }, 10000);
     return () => window.clearTimeout(timer);
   }, [isHost, waitingForRemoteScore]);
 
@@ -1295,6 +1349,7 @@ export function RoomClient({
     if (!inviteUrl) {
       return;
     }
+    setShowInviteQr(true);
     try {
       await navigator.clipboard.writeText(inviteUrl);
       setCopiedInvite(true);
@@ -1513,7 +1568,7 @@ export function RoomClient({
                       </>
                     ) : (
                       <>
-                        <Copy size={15} aria-hidden="true" />
+                        <QrCode size={15} aria-hidden="true" />
                         <span>Copy Invite Link</span>
                       </>
                     )}
@@ -1678,7 +1733,7 @@ export function RoomClient({
                   role="status"
                   aria-live="polite"
                 >
-                  <p className="celebration-short-note">
+                  <p className="celebration-short-note calculating-score-label">
                     Calculating score...
                   </p>
                 </div>
@@ -1901,6 +1956,13 @@ export function RoomClient({
           }}
           onEndRoom={handleEndRoom}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {isHost && showInviteQr && inviteUrl && (
+        <InviteQrModal
+          inviteUrl={inviteUrl}
+          onClose={() => setShowInviteQr(false)}
         />
       )}
     </div>
