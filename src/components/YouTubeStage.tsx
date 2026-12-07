@@ -118,6 +118,7 @@ interface YouTubeStageProps {
   hasAlternateVersions: boolean;
   searchQuery: string;
   stageOverlay?: ReactNode;
+  viewportOverlay?: ReactNode;
   onStartWithMic: () => void;
   onToggleFullStage: () => void;
   onTryAnotherVersion: () => void;
@@ -146,6 +147,7 @@ export function YouTubeStage({
   hasAlternateVersions,
   searchQuery,
   stageOverlay,
+  viewportOverlay,
   onStartWithMic,
   onToggleFullStage,
   onTryAnotherVersion,
@@ -529,7 +531,7 @@ export function YouTubeStage({
           }}
         />
 
-        {track && !hasChosenMode && !playerError && (
+        {track && !hasChosenMode && !playerError && !viewportOverlay && (
           <div className="stage-overlay-card">
             <h3 className="stage-overlay-title">{track.title}</h3>
             <p className="stage-overlay-copy">{track.artist}</p>
@@ -610,6 +612,8 @@ export function YouTubeStage({
             </div>
           </div>
         )}
+
+        {viewportOverlay}
       </div>
 
       {track && !hidden && (

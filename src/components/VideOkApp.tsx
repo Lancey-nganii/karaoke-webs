@@ -79,10 +79,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
   const [attemptId, setAttemptId] = useState<string>("init");
   const [hasChosenMode, setHasChosenMode] = useState(false);
   const [scoreResult, setScoreResult] = useState<ScoreResult | null>(null);
-  const [nextCountdown, setNextCountdown] = useState<{
-    secondsLeft: number;
-    track: KaraokeTrack;
-  } | null>(null);
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
   const [micStatus, setMicStatus] = useState<MicStatus>("idle");
   const [micMessage, setMicMessage] = useState<string | null>(null);
@@ -259,6 +256,17 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
     [],
   );
 
+  const beginQueuedTrackCountdown = useCallback(() => {
+    const upcoming = queueRef.current[0];
+    if (!upcoming) {
+      stopMic();
+      return;
+    }
+    setQueue((prev) => prev.filter((item) => item.queueId !== upcoming.queueId));
+    void startFreshAttempt(upcoming.track, false);
+    setNextCountdown(3);
+  }, [startFreshAttempt, stopMic]);
+
   const finalizeCurrentTake = useCallback(
     (endedAttemptId: string) => {
       if (
@@ -274,28 +282,17 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
       }
       if (scorer) {
         setScoreResult(scorer.finalize());
-      } else if (queueRef.current.length > 0) {
-        setNextCountdown({
-          secondsLeft: 3,
-          track: queueRef.current[0].track,
-        });
+      } else {
+        beginQueuedTrackCountdown();
       }
     },
-    [stopMic],
+    [stopMic, beginQueuedTrackCountdown],
   );
 
   const handleScoreComplete = useCallback(() => {
     setScoreResult(null);
-    const upcoming = queueRef.current[0];
-    if (upcoming) {
-      setNextCountdown({
-        secondsLeft: 3,
-        track: upcoming.track,
-      });
-    } else {
-      stopMic();
-    }
-  }, [stopMic]);
+    beginQueuedTrackCountdown();
+  }, [beginQueuedTrackCountdown]);
 
   const handlePlayerBroken = useCallback(() => {
     stopMic();
@@ -345,33 +342,26 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
     void startFreshAttempt(first.track);
   }, [queue, startFreshAttempt]);
 
-  const advanceQueueRef = useRef(handleNextInQueue);
-  advanceQueueRef.current = handleNextInQueue;
-
-  const countdownStep = nextCountdown?.secondsLeft ?? null;
   useEffect(() => {
-    if (countdownStep === null) {
+    if (nextCountdown === null) {
       return;
     }
     const timer = window.setTimeout(() => {
-      const upcoming = queueRef.current[0];
-      if (!upcoming) {
-        setNextCountdown(null);
-        stopMic();
-        return;
-      }
-      if (countdownStep > 1) {
-        setNextCountdown({
-          secondsLeft: countdownStep - 1,
-          track: upcoming.track,
-        });
+      if (nextCountdown > 1) {
+        setNextCountdown(nextCountdown - 1);
       } else {
         setNextCountdown(null);
-        advanceQueueRef.current();
+        const attemptSnapshot = activeAttemptRef.current;
+        void (async () => {
+          const ok = await micControllerRef.current?.ensureStarted();
+          if (activeAttemptRef.current === attemptSnapshot && ok) {
+            setHasChosenMode(true);
+          }
+        })();
       }
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [countdownStep, stopMic]);
+  }, [nextCountdown]);
 
   const handleMoveQueue = useCallback(
     (queueId: string, direction: "up" | "down") => {
@@ -398,7 +388,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   const handleClearQueue = useCallback(() => {
     setQueue([]);
-    setNextCountdown(null);
   }, []);
 
   const handleSubmitSearch = useCallback(async () => {
@@ -548,7 +537,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
         tag !== "button" &&
         tag !== "a" &&
         !scoreResult &&
-        !nextCountdown
+        nextCountdown === null
       ) {
         if (activeTrack && hasChosenMode) {
           event.preventDefault();
@@ -671,11 +660,11 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
           stageOverlay={
             scoreResult ? (
               <ScoreModal result={scoreResult} onComplete={handleScoreComplete} />
-            ) : nextCountdown ? (
-              <UpNextCountdown
-                secondsLeft={nextCountdown.secondsLeft}
-                track={nextCountdown.track}
-              />
+            ) : null
+          }
+          viewportOverlay={
+            nextCountdown !== null ? (
+              <UpNextCountdown secondsLeft={nextCountdown} />
             ) : null
           }
           onStartWithMic={handleStartWithMic}

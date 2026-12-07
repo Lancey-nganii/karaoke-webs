@@ -1248,8 +1248,21 @@ button {
   animation: celebrationFadeIn 240ms var(--ease-out-expo);
 }
 
-.celebration-overlay--countdown {
-  cursor: default;
+.viewport-countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(52, 40, 30, 0.74) 0%,
+    rgba(20, 18, 16, 0.86) 78%
+  );
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+  animation: celebrationFadeIn 180ms var(--ease-out-expo);
 }
 
 .confetti-canvas {
@@ -1333,29 +1346,6 @@ button {
 .celebration-ring--burst {
   border-color: rgba(217, 148, 74, 0.72);
   animation: ringExpand 1200ms var(--ease-out-expo) 0ms both;
-}
-
-.countdown-label {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-}
-
-.countdown-title {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--color-text);
-  max-width: 34ch;
-  text-wrap: pretty;
-}
-
-.countdown-artist {
-  font-size: 15px;
-  color: var(--color-text-secondary);
-}
-
-.countdown-num-wrap {
-  margin-top: 10px;
 }
 
 .countdown-num {

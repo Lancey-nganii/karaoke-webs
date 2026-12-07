@@ -100,7 +100,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
   // Auto-advance timer (keeps polling from restarting timers).
   useEffect(() => {
     completedRef.current = false;
-    const durationMs = result.scorable ? 4500 : 2400;
+    const durationMs = result.scorable ? 3000 : 2000;
     const timer = window.setTimeout(finishOnce, durationMs);
 
     const prevOverflow = document.body.style.overflow;
@@ -155,7 +155,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
     setDisplayScore(0);
     setLanded(false);
     let rafId = 0;
-    const durationMs = 1080;
+    const durationMs = 850;
     const startMs = performance.now();
 
     const tick = (now: number) => {
@@ -252,7 +252,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.24 + Math.random() * 0.08,
           drag: 0.988,
           bornMs,
-          lifeMs: 3600,
+          lifeMs: 2600,
         });
       }
     };
@@ -277,7 +277,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.14 + Math.random() * 0.06,
           drag: 0.992,
           bornMs,
-          lifeMs: 3900,
+          lifeMs: 2700,
         });
       }
     };
@@ -305,7 +305,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.16,
           drag: 0.976,
           bornMs,
-          lifeMs: 3200,
+          lifeMs: 2400,
         });
       }
     };
@@ -318,20 +318,20 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
 
     let rafId = 0;
     const startMs = performance.now();
-    const totalMs = 4400;
+    const totalMs = 3000;
 
     const frame = (now: number) => {
       const elapsed = now - startMs;
 
-      if (!wave2Done && elapsed >= 420) {
+      if (!wave2Done && elapsed >= 320) {
         wave2Done = true;
         spawnTopShower(90, elapsed);
       }
-      if (!wave3Done && elapsed >= 1050) {
+      if (!wave3Done && elapsed >= 820) {
         wave3Done = true;
         spawnCenterFirework(85, elapsed);
       }
-      if (!wave4Done && targetScore >= 75 && elapsed >= 1850) {
+      if (!wave4Done && targetScore >= 75 && elapsed >= 1350) {
         wave4Done = true;
         spawnCannons(75, elapsed);
       }
@@ -339,8 +339,8 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
       ctx.clearRect(0, 0, width, height);
 
       const globalFade =
-        elapsed > totalMs - 800
-          ? Math.max(0, (totalMs - elapsed) / 800)
+        elapsed > totalMs - 600
+          ? Math.max(0, (totalMs - elapsed) / 600)
           : 1;
 
       for (const p of pieces) {
