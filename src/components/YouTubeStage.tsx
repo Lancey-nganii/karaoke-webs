@@ -531,34 +531,38 @@ export function YouTubeStage({
           }}
         />
 
-        {track && !hasChosenMode && !playerError && !viewportOverlay && (
-          <div className="stage-overlay-card">
-            <h3 className="stage-overlay-title">{track.title}</h3>
-            <p className="stage-overlay-copy">{track.artist}</p>
-            {micMessage && needsMicPrompt && (
-              <p className="stage-overlay-copy stage-overlay-copy--error">
-                {micMessage}
-              </p>
-            )}
-            <div className="btn-row">
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={micStatus === "requesting"}
-                onClick={onStartWithMic}
-              >
-                <Mic size={16} aria-hidden="true" />
-                <span>
-                  {micStatus === "requesting"
-                    ? "Starting Mic..."
-                    : needsMicPrompt
-                      ? "Allow Mic & Sing"
-                      : "Start Singing"}
-                </span>
-              </button>
+        {track &&
+          !hasChosenMode &&
+          !playerError &&
+          !viewportOverlay &&
+          (needsMicPrompt || micStatus === "requesting") && (
+            <div className="stage-overlay-card">
+              <h3 className="stage-overlay-title">{track.title}</h3>
+              <p className="stage-overlay-copy">{track.artist}</p>
+              {micStatus === "requesting" ? (
+                <p className="stage-overlay-copy">
+                  Allow microphone access in your browser to start playing...
+                </p>
+              ) : (
+                <>
+                  <p className="stage-overlay-copy stage-overlay-copy--error">
+                    {micMessage ||
+                      "Microphone access is required to sing and score."}
+                  </p>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={onStartWithMic}
+                    >
+                      <Mic size={16} aria-hidden="true" />
+                      <span>Enable Mic</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
         {track && autoplayBlocked && !playerError && (
           <div className="stage-overlay-card">

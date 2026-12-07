@@ -15,6 +15,7 @@ import {
   Check,
   Copy,
   LogOut,
+  Mic,
   Music2,
   Settings,
   Users,
@@ -305,6 +306,7 @@ export function RoomClient({
       },
     });
     micControllerRef.current = controller;
+    void controller.ensureStarted();
 
     return () => {
       controller.stop();
@@ -346,11 +348,15 @@ export function RoomClient({
     const nextAttemptId = createAttemptId();
     finalizedAttemptRef.current = null;
     activeAttemptRef.current = nextAttemptId;
+    const micReady = Boolean(micControllerRef.current?.isActive());
+    if (micReady) {
+      micControllerRef.current?.resumeContext();
+    }
     setAttemptId(nextAttemptId);
     setScoreResult(null);
     setNextCountdown(null);
     setMicMessage(null);
-    setHasChosenMode(false);
+    setHasChosenMode(micReady);
     lastSyncedPlaybackStateRef.current = "ready";
     playbackClockRef.current = {
       attemptId: nextAttemptId,
@@ -363,6 +369,14 @@ export function RoomClient({
       videoId: track.videoId,
       durationSec: track.durationSec,
     });
+    if (!micReady) {
+      void micControllerRef.current?.ensureStarted().then((ok) => {
+        if (activeAttemptRef.current === nextAttemptId && ok) {
+          micControllerRef.current?.resumeContext();
+          setHasChosenMode(true);
+        }
+      });
+    }
   }, []);
 
   // Whenever host's currentTrack changes from initial room state, reset local attempt/scorer.
@@ -379,13 +393,12 @@ export function RoomClient({
 
     const track = currentTrackRef.current;
     if (!track) {
-      stopMic();
       scorerRef.current = null;
       return;
     }
 
     resetHostAttempt(track);
-  }, [isHost, currentVideoId, stopMic, resetHostAttempt]);
+  }, [isHost, currentVideoId, resetHostAttempt]);
 
   const startHostTrackLocally = useCallback(
     async (track: KaraokeTrack) => {
@@ -393,17 +406,28 @@ export function RoomClient({
         return;
       }
       unlockCelebrationAudio();
-      const micPromise = micControllerRef.current?.ensureStarted();
+      const micAlreadyActive = Boolean(micControllerRef.current?.isActive());
+      if (micAlreadyActive) {
+        micControllerRef.current?.resumeContext();
+      }
+      const micPromise = micAlreadyActive
+        ? Promise.resolve(true)
+        : micControllerRef.current?.ensureStarted();
       const nextAttemptId = createAttemptId();
       finalizedAttemptRef.current = null;
       activeAttemptRef.current = nextAttemptId;
       lastSyncedVideoIdRef.current = track.videoId;
       lastSyncedPlaybackStateRef.current = "ready";
+      setRoom((prev) =>
+        prev
+          ? { ...prev, currentTrack: track, currentPlaybackState: "ready" }
+          : prev,
+      );
       setAttemptId(nextAttemptId);
       setScoreResult(null);
       setNextCountdown(null);
       setMicMessage(null);
-      setHasChosenMode(false);
+      setHasChosenMode(micAlreadyActive);
       playbackClockRef.current = {
         attemptId: nextAttemptId,
         videoId: track.videoId,
@@ -425,6 +449,7 @@ export function RoomClient({
         syncPromise,
       ]);
       if (activeAttemptRef.current === nextAttemptId && ok) {
+        micControllerRef.current?.resumeContext();
         setHasChosenMode(true);
       }
     },
@@ -621,23 +646,24 @@ export function RoomClient({
           setNextCountdown(3);
         } else {
           setNextCountdown(null);
-          const ok = await (micPromise ?? Promise.resolve(false));
-          if (activeAttemptRef.current === nextAttemptId && ok) {
+          if (micControllerRef.current?.isActive()) {
+            micControllerRef.current.resumeContext();
             setHasChosenMode(true);
+          } else {
+            const ok = await (micPromise ?? Promise.resolve(false));
+            if (activeAttemptRef.current === nextAttemptId && ok) {
+              micControllerRef.current?.resumeContext();
+              setHasChosenMode(true);
+            }
           }
         }
       } else {
         if (data.status === "ok") {
           applySnapshot(data);
         }
-        if (withCountdown) {
-          stopMic();
-        }
       }
     } catch {
-      if (withCountdown) {
-        stopMic();
-      }
+      // Ignore transient queue failures.
     } finally {
       setRoomBusy(false);
     }
@@ -758,9 +784,6 @@ export function RoomClient({
       }
       finalizedAttemptRef.current = endedAttemptId;
       const scorer = scorerRef.current;
-      if (queueRef.current.length === 0) {
-        stopMic();
-      }
       if (scorer) {
         const res = scorer.finalize();
         setScoreResult(res);
@@ -781,7 +804,7 @@ export function RoomClient({
         }
       }
     },
-    [isHost, stopMic, syncHostPatch],
+    [isHost, syncHostPatch],
   );
 
   const playQueueItemRef = useRef(handleQueuePlayNow);
@@ -795,10 +818,8 @@ export function RoomClient({
         force: true,
         withCountdown: true,
       });
-    } else {
-      stopMic();
     }
-  }, [stopMic]);
+  }, []);
 
   useEffect(() => {
     if (!isHost || nextCountdown === null) {
@@ -812,13 +833,19 @@ export function RoomClient({
         if (!currentTrackRef.current) {
           return;
         }
-        const attemptSnapshot = activeAttemptRef.current;
-        void (async () => {
-          const ok = await micControllerRef.current?.ensureStarted();
-          if (activeAttemptRef.current === attemptSnapshot && ok) {
-            setHasChosenMode(true);
-          }
-        })();
+        if (micControllerRef.current?.isActive()) {
+          micControllerRef.current.resumeContext();
+          setHasChosenMode(true);
+        } else {
+          const attemptSnapshot = activeAttemptRef.current;
+          void (async () => {
+            const ok = await micControllerRef.current?.ensureStarted();
+            if (activeAttemptRef.current === attemptSnapshot && ok) {
+              micControllerRef.current?.resumeContext();
+              setHasChosenMode(true);
+            }
+          })();
+        }
       }
     }, 1000);
     return () => window.clearTimeout(timer);
@@ -1083,6 +1110,35 @@ export function RoomClient({
           />
         )}
 
+        {isHost &&
+          !currentTrack &&
+          (micStatus === "denied" ||
+            micStatus === "unavailable" ||
+            micStatus === "disconnected") && (
+            <div className="notice-bar notice-bar--error" role="status">
+              <span className="notice-lead">
+                <AlertCircle size={16} aria-hidden="true" />
+                <span>
+                  {micMessage ||
+                    "Microphone access is required to sing and score."}
+                </span>
+              </span>
+              <div className="notice-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    unlockCelebrationAudio();
+                    void micControllerRef.current?.ensureStarted();
+                  }}
+                >
+                  <Mic size={15} aria-hidden="true" />
+                  <span>Enable Mic</span>
+                </button>
+              </div>
+            </div>
+          )}
+
         {searchFeedback && (
           <div
             className={`notice-bar ${searchFeedback.isError ? "notice-bar--error" : ""}`}
@@ -1133,6 +1189,7 @@ export function RoomClient({
                 return;
               }
               if (ok) {
+                micControllerRef.current?.resumeContext();
                 setScoreResult(null);
                 setNextCountdown(null);
                 setHasChosenMode(true);

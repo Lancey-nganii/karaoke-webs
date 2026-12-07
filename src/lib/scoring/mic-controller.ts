@@ -25,6 +25,7 @@ export class MicController {
   private status: MicStatus = "idle";
   private callbacks: MicControllerCallbacks;
   private pagehideHandler: (() => void) | null = null;
+  private pendingStartPromise: Promise<boolean> | null = null;
 
   constructor(callbacks: MicControllerCallbacks = {}) {
     this.callbacks = callbacks;
@@ -43,18 +44,35 @@ export class MicController {
     this.callbacks.onStatusChange?.(status, detail);
   }
 
-  async ensureStarted(): Promise<boolean> {
-    if (
+  isActive(): boolean {
+    return (
       this.status === "active" &&
-      this.stream &&
+      this.stream !== null &&
       this.stream.getAudioTracks().some((track) => track.readyState === "live")
-    ) {
-      if (this.audioContext && this.audioContext.state === "suspended") {
-        await this.audioContext.resume().catch(() => undefined);
-      }
+    );
+  }
+
+  resumeContext(): void {
+    if (this.audioContext && this.audioContext.state === "suspended") {
+      void this.audioContext.resume().catch(() => undefined);
+    }
+  }
+
+  async ensureStarted(): Promise<boolean> {
+    if (this.isActive()) {
+      this.resumeContext();
       return true;
     }
-    return this.start();
+    if (this.pendingStartPromise) {
+      return this.pendingStartPromise;
+    }
+    const promise = this.start().finally(() => {
+      if (this.pendingStartPromise === promise) {
+        this.pendingStartPromise = null;
+      }
+    });
+    this.pendingStartPromise = promise;
+    return promise;
   }
 
   async start(): Promise<boolean> {
@@ -132,7 +150,7 @@ export class MicController {
 
     const audioContext = new AudioCtx();
     if (audioContext.state === "suspended") {
-      await audioContext.resume().catch(() => undefined);
+      void audioContext.resume().catch(() => undefined);
     }
 
     if (token !== this.sessionToken) {
@@ -302,6 +320,7 @@ export class MicController {
 
   stop(nextStatus: MicStatus = "idle", detail?: string): void {
     this.sessionToken += 1;
+    this.pendingStartPromise = null;
     this.teardownGraph();
     if (typeof window !== "undefined" && this.pagehideHandler) {
       window.removeEventListener("pagehide", this.pagehideHandler);

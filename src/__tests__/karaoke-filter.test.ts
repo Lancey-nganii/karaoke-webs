@@ -276,5 +276,12 @@ describe("parseTrackDisplay", () => {
       parsedTitle: "Sundo",
       parsedArtist: "CoversPH",
     });
+
+    expect(
+      parseTrackDisplay("CREEP - Radiohead (HD Karaoke)", "Pinoy Karaoke"),
+    ).toEqual({
+      parsedTitle: "CREEP",
+      parsedArtist: "Radiohead",
+    });
   });
 });

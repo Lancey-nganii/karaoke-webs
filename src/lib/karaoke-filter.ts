@@ -223,7 +223,7 @@ export function parseTrackDisplay(
 ): { parsedTitle: string; parsedArtist: string } {
   let cleaned = rawTitle
     .replace(
-      /\s*[\[(]\s*(?:official\s+)?(?:karaoke|videoke|minus\s*one|minus\s*1|off\s*vocal|instrumental(?:\s+with\s+lyrics)?|with\s+lyrics)(?:\s+version)?\s*[\])]/gi,
+      /\s*[\[(]\s*(?:(?:official|hd|hq|4k|high\s+quality)\s+)*(?:karaoke|videoke|minus\s*one|minus\s*1|off\s*vocal|instrumental(?:\s+with\s+lyrics)?|with\s+lyrics)(?:\s+version)?\s*[\])]/gi,
       "",
     )
     .replace(
