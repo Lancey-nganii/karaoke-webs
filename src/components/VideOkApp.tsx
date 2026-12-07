@@ -15,11 +15,9 @@ import {
 import {
   loadHiddenVideoIds,
   loadQueue,
-  loadRecents,
   loadVolume,
   saveHiddenVideoIds,
   saveQueue,
-  saveRecents,
   saveVolume,
 } from "@/lib/storage";
 import type {
@@ -62,7 +60,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   const [query, setQuery] = useState("");
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [recents, setRecents] = useState<KaraokeTrack[]>([]);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [volume, setVolume] = useState<number>(85);
   const [hydrated, setHydrated] = useState(false);
@@ -107,7 +104,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   useEffect(() => {
     setQueue(loadQueue());
-    setRecents(loadRecents());
     setHiddenIds(loadHiddenVideoIds());
     setVolume(loadVolume());
     setHydrated(true);
@@ -118,12 +114,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
       saveQueue(queue);
     }
   }, [queue, hydrated]);
-
-  useEffect(() => {
-    if (hydrated) {
-      saveRecents(recents);
-    }
-  }, [recents, hydrated]);
 
   useEffect(() => {
     if (hydrated) {
@@ -204,11 +194,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
         attemptId: nextAttemptId,
         videoId: track.videoId,
         durationSec: track.durationSec,
-      });
-
-      setRecents((prev) => {
-        const filtered = prev.filter((item) => item.videoId !== track.videoId);
-        return [track, ...filtered].slice(0, 8);
       });
 
       if (!immediateStart || shouldBeReadyNow) {
@@ -800,28 +785,6 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
                 </button>
               </div>
             ) : null}
-
-            {recents.length > 0 && visibleLiveResults === null && (
-              <div style={{ marginTop: showLandingPrompt ? 32 : 28 }}>
-                <div className="section-head">
-                  <h2 className="section-title">Recently Played</h2>
-                </div>
-                <div className="song-list" style={{ marginTop: 12 }}>
-                  {recents.map((track) => (
-                    <SongCard
-                      key={`recent_${track.videoId}`}
-                      track={track}
-                      isQueued={queuedIds.has(track.videoId)}
-                      isActive={activeTrack?.videoId === track.videoId}
-                      onQueueToggle={handleQueueToggle}
-                      onSingNow={(chosen) => {
-                        void startFreshAttempt(chosen);
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
           </section>
         )}
       </main>

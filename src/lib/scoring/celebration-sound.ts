@@ -107,19 +107,21 @@ export function playApplauseSound(score: number): () => void {
     compressor.connect(ctx.destination);
     nodesToDisconnect.push(masterGain, compressor);
 
-    // Layer 1: Stereo pink-noise crowd applause bed (~2.95s).
-    const bedBuffer = createStereoPinkApplauseBuffer(ctx, 2.95);
+    // Layer 1: Stereo pink-noise crowd applause bed (~4.7s).
+    const bedBuffer = createStereoPinkApplauseBuffer(ctx, 4.7);
     const bedSource = ctx.createBufferSource();
     bedSource.buffer = bedBuffer;
 
     const bedGain = ctx.createGain();
     bedGain.gain.setValueAtTime(0.0001, now);
-    bedGain.gain.exponentialRampToValueAtTime(0.24, now + 0.2);
-    bedGain.gain.linearRampToValueAtTime(0.3, now + 0.55);
-    bedGain.gain.linearRampToValueAtTime(0.24, now + 0.9);
-    bedGain.gain.linearRampToValueAtTime(0.31, now + 1.25);
-    bedGain.gain.linearRampToValueAtTime(0.22, now + 1.75);
-    bedGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.9);
+    bedGain.gain.exponentialRampToValueAtTime(0.24, now + 0.22);
+    bedGain.gain.linearRampToValueAtTime(0.3, now + 0.65);
+    bedGain.gain.linearRampToValueAtTime(0.24, now + 1.15);
+    bedGain.gain.linearRampToValueAtTime(0.31, now + 1.55);
+    bedGain.gain.linearRampToValueAtTime(0.26, now + 2.2);
+    bedGain.gain.linearRampToValueAtTime(0.2, now + 2.95);
+    bedGain.gain.linearRampToValueAtTime(0.13, now + 3.7);
+    bedGain.gain.exponentialRampToValueAtTime(0.0001, now + 4.62);
 
     const filterFreqs = [
       { freq: 950, q: 0.9, gain: 0.5 },
@@ -143,12 +145,12 @@ export function playApplauseSound(score: number): () => void {
 
     bedGain.connect(masterGain);
     bedSource.start(now);
-    bedSource.stop(now + 2.93);
+    bedSource.stop(now + 4.66);
     sourcesToStop.push(bedSource);
     nodesToDisconnect.push(bedSource, bedGain);
 
     // Layer 2: Randomized stereo hand-clap bursts.
-    const clapCount = score >= 80 ? 78 : 52;
+    const clapCount = score >= 80 ? 92 : 62;
     const clapBuffer = createClapBurstBuffer(ctx, 0.032);
     const canPan = typeof ctx.createStereoPanner === "function";
 
@@ -156,8 +158,8 @@ export function playApplauseSound(score: number): () => void {
       const progress = i / clapCount;
       const offsetSec =
         progress < 0.72
-          ? 0.06 + (progress / 0.72) * 1.59 + Math.random() * 0.1
-          : 1.65 + ((progress - 0.72) / 0.28) * 1.0 + Math.random() * 0.1;
+          ? 0.06 + (progress / 0.72) * 2.59 + Math.random() * 0.12
+          : 2.65 + ((progress - 0.72) / 0.28) * 1.6 + Math.random() * 0.12;
       const t = now + offsetSec;
       const tailAtten = progress > 0.72 ? 0.58 : 1;
 
@@ -213,18 +215,18 @@ export function playApplauseSound(score: number): () => void {
 
     const sparkleNotes = [783.99, 1046.5];
     sparkleNotes.forEach((freq) => {
-      const t = now + 0.85;
+      const t = now + 1.05;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(0.07, t + 0.014);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.62);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.8);
       osc.connect(g);
       g.connect(masterGain);
       osc.start(t);
-      osc.stop(t + 0.65);
+      osc.stop(t + 0.85);
       sourcesToStop.push(osc);
     });
 

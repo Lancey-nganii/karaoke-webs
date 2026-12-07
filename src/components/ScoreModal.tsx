@@ -100,7 +100,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
   // Auto-advance timer (keeps polling from restarting timers).
   useEffect(() => {
     completedRef.current = false;
-    const durationMs = result.scorable ? 3000 : 2000;
+    const durationMs = result.scorable ? 5000 : 2800;
     const timer = window.setTimeout(finishOnce, durationMs);
 
     const prevOverflow = document.body.style.overflow;
@@ -155,7 +155,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
     setDisplayScore(0);
     setLanded(false);
     let rafId = 0;
-    const durationMs = 850;
+    const durationMs = 1050;
     const startMs = performance.now();
 
     const tick = (now: number) => {
@@ -252,7 +252,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.24 + Math.random() * 0.08,
           drag: 0.988,
           bornMs,
-          lifeMs: 2600,
+          lifeMs: 3600,
         });
       }
     };
@@ -277,7 +277,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.14 + Math.random() * 0.06,
           drag: 0.992,
           bornMs,
-          lifeMs: 2700,
+          lifeMs: 3900,
         });
       }
     };
@@ -305,7 +305,7 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
           gravity: 0.16,
           drag: 0.976,
           bornMs,
-          lifeMs: 2400,
+          lifeMs: 3400,
         });
       }
     };
@@ -315,32 +315,37 @@ export function ScoreModal({ result, onComplete }: ScoreModalProps) {
     let wave2Done = false;
     let wave3Done = false;
     let wave4Done = false;
+    let wave5Done = false;
 
     let rafId = 0;
     const startMs = performance.now();
-    const totalMs = 3000;
+    const totalMs = 5000;
 
     const frame = (now: number) => {
       const elapsed = now - startMs;
 
-      if (!wave2Done && elapsed >= 320) {
+      if (!wave2Done && elapsed >= 420) {
         wave2Done = true;
         spawnTopShower(90, elapsed);
       }
-      if (!wave3Done && elapsed >= 820) {
+      if (!wave3Done && elapsed >= 1020) {
         wave3Done = true;
         spawnCenterFirework(85, elapsed);
       }
-      if (!wave4Done && targetScore >= 75 && elapsed >= 1350) {
+      if (!wave4Done && targetScore >= 75 && elapsed >= 1950) {
         wave4Done = true;
         spawnCannons(75, elapsed);
+      }
+      if (!wave5Done && elapsed >= 3050) {
+        wave5Done = true;
+        spawnTopShower(65, elapsed);
       }
 
       ctx.clearRect(0, 0, width, height);
 
       const globalFade =
-        elapsed > totalMs - 600
-          ? Math.max(0, (totalMs - elapsed) / 600)
+        elapsed > totalMs - 850
+          ? Math.max(0, (totalMs - elapsed) / 850)
           : 1;
 
       for (const p of pieces) {
