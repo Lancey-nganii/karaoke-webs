@@ -1,92 +1,144 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AlertCircle, ArrowRight, RotateCcw, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { playApplauseSound } from "@/lib/scoring/celebration-sound";
 import type { ScoreResult } from "@/lib/types";
 
 interface ScoreModalProps {
   result: ScoreResult;
-  songTitle?: string;
-  hasNextInQueue: boolean;
-  onSingAgain: () => void;
-  onPlayNext: () => void;
-  onClose: () => void;
+  onComplete: () => void;
 }
+
+type ConfettiShape = "rect" | "circle" | "diamond" | "star";
 
 interface ConfettiPiece {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  w: number;
-  h: number;
+  size: number;
+  aspect: number;
   color: string;
+  shape: ConfettiShape;
   rotation: number;
   vRot: number;
-  opacity: number;
+  tilt: number;
+  vTilt: number;
+  swayPhase: number;
+  swayAmp: number;
+  gravity: number;
+  drag: number;
+  bornMs: number;
+  lifeMs: number;
 }
 
 const CONFETTI_COLORS = [
   "#d9944a",
-  "#e8b87d",
+  "#e3a35d",
+  "#f0c987",
   "#f0e9de",
   "#7ba382",
   "#a5cba9",
   "#e08c67",
+  "#d9776a",
 ];
 
-function getScoreHeadline(score: number): string {
-  if (score >= 90) {
-    return "Encore!";
+function getUnscorableLabel(reason?: ScoreResult["reason"]): string {
+  switch (reason) {
+    case "seek_bypassed":
+      return "Too much skipped";
+    case "excessive_clipping":
+      return "Mic was too loud";
+    case "excessive_noise":
+      return "Too much background noise";
+    default:
+      return "No singing heard";
   }
-  if (score >= 75) {
-    return "Great job!";
-  }
-  if (score >= 60) {
-    return "Nice singing!";
-  }
-  return "Keep singing!";
 }
 
-export function ScoreModal({
-  result,
-  songTitle,
-  hasNextInQueue,
-  onSingAgain,
-  onPlayNext,
-  onClose,
-}: ScoreModalProps) {
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  outerRadius: number,
+): void {
+  const innerRadius = outerRadius * 0.4;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i += 1) {
+    const r = i % 2 === 0 ? outerRadius : innerRadius;
+    const angle = (i * Math.PI) / 4;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function ScoreModal({ result, onComplete }: ScoreModalProps) {
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const completedRef = useRef(false);
 
-  const targetScore = result.scorable && result.totalScore !== null ? result.totalScore : 0;
+  const targetScore =
+    result.scorable && result.totalScore !== null ? result.totalScore : 0;
   const [displayScore, setDisplayScore] = useState(0);
+  const [landed, setLanded] = useState(false);
 
-  // Focus primary action on open and close on Escape.
+  const finishOnce = useCallback(() => {
+    if (completedRef.current) {
+      return;
+    }
+    completedRef.current = true;
+    onCompleteRef.current();
+  }, []);
+
+  // Auto-advance timer (keeps polling from restarting timers).
   useEffect(() => {
-    primaryBtnRef.current?.focus();
+    completedRef.current = false;
+    const durationMs = result.scorable ? 4500 : 2400;
+    const timer = window.setTimeout(finishOnce, durationMs);
 
     const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    if (!document.fullscreenElement) {
+      document.body.style.overflow = "hidden";
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !document.fullscreenElement) {
         event.preventDefault();
-        onClose();
+        finishOnce();
       }
     };
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
+      window.clearTimeout(timer);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, [result.attemptId, result.scorable, finishOnce]);
 
-  // Smooth count-up animation for the 0-100 score.
+  // Applause + celebratory chime fanfare when scorable.
+  useEffect(() => {
+    if (!result.scorable) {
+      return;
+    }
+    const stopSound = playApplauseSound(targetScore);
+    return () => {
+      stopSound();
+    };
+  }, [result.attemptId, result.scorable, targetScore]);
+
+  // Smooth cubic-out count-up animation with landing pop.
   useEffect(() => {
     if (!result.scorable) {
       setDisplayScore(0);
+      setLanded(false);
       return;
     }
 
@@ -96,11 +148,14 @@ export function ScoreModal({
 
     if (reducedMotion || targetScore === 0) {
       setDisplayScore(targetScore);
+      setLanded(true);
       return;
     }
 
+    setDisplayScore(0);
+    setLanded(false);
     let rafId = 0;
-    const durationMs = 900;
+    const durationMs = 1080;
     const startMs = performance.now();
 
     const tick = (now: number) => {
@@ -109,14 +164,16 @@ export function ScoreModal({
       setDisplayScore(Math.round(targetScore * eased));
       if (progress < 1) {
         rafId = window.requestAnimationFrame(tick);
+      } else {
+        setLanded(true);
       }
     };
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [result.scorable, targetScore]);
+  }, [result.attemptId, result.scorable, targetScore]);
 
-  // Warm confetti celebration on scorable takes (honoring prefers-reduced-motion).
+  // Multi-wave high-DPI confetti + sparkle engine inside overlay bounds (works in fullscreen).
   useEffect(() => {
     if (!result.scorable) {
       return;
@@ -129,7 +186,8 @@ export function ScoreModal({
     }
 
     const canvas = canvasRef.current;
-    if (!canvas) {
+    const container = overlayRef.current;
+    if (!canvas || !container) {
       return;
     }
     const ctx = canvas.getContext("2d");
@@ -142,8 +200,9 @@ export function ScoreModal({
     let height = window.innerHeight;
 
     const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      const rect = container.getBoundingClientRect();
+      width = rect.width > 0 ? rect.width : window.innerWidth;
+      height = rect.height > 0 ? rect.height : window.innerHeight;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -151,71 +210,186 @@ export function ScoreModal({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(container);
+    }
     window.addEventListener("resize", resize);
 
-    const count = targetScore >= 75 ? 110 : 65;
+    const shapes: ConfettiShape[] = ["rect", "rect", "circle", "diamond", "star"];
     const pieces: ConfettiPiece[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const side = i % 3;
-      const fromLeft = side === 0;
-      const fromRight = side === 1;
-      const x = fromLeft
-        ? width * 0.12
-        : fromRight
-          ? width * 0.88
-          : width * (0.2 + Math.random() * 0.6);
-      const y =
-        side === 2 ? -20 - Math.random() * 60 : height * (0.45 + Math.random() * 0.15);
-      const vx = fromLeft
-        ? 3 + Math.random() * 7
-        : fromRight
-          ? -(3 + Math.random() * 7)
-          : (Math.random() - 0.5) * 4;
-      const vy =
-        side === 2
-          ? 2 + Math.random() * 4
-          : -(7 + Math.random() * 8);
+    let colorCursor = 0;
+    const nextColor = () => {
+      const c = CONFETTI_COLORS[colorCursor % CONFETTI_COLORS.length];
+      colorCursor += 1;
+      return c;
+    };
 
-      pieces.push({
-        x,
-        y,
-        vx,
-        vy,
-        w: 6 + Math.random() * 6,
-        h: 4 + Math.random() * 5,
-        color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-        rotation: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 0.22,
-        opacity: 1,
-      });
-    }
+    const spawnCannons = (count: number, bornMs: number) => {
+      for (let i = 0; i < count; i += 1) {
+        const fromLeft = i % 2 === 0;
+        const spreadAngle = fromLeft
+          ? -Math.PI * (0.22 + Math.random() * 0.25)
+          : -Math.PI * (0.53 + Math.random() * 0.25);
+        const speed = 10 + Math.random() * 11;
+        pieces.push({
+          x: fromLeft ? width * 0.06 : width * 0.94,
+          y: height * (0.72 + Math.random() * 0.2),
+          vx: Math.cos(spreadAngle) * speed,
+          vy: Math.sin(spreadAngle) * speed,
+          size: 7 + Math.random() * 7,
+          aspect: 0.45 + Math.random() * 0.45,
+          color: nextColor(),
+          shape: shapes[i % shapes.length],
+          rotation: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.24,
+          tilt: Math.random() * Math.PI,
+          vTilt: 0.08 + Math.random() * 0.12,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayAmp: 0.25 + Math.random() * 0.5,
+          gravity: 0.24 + Math.random() * 0.08,
+          drag: 0.988,
+          bornMs,
+          lifeMs: 3600,
+        });
+      }
+    };
+
+    const spawnTopShower = (count: number, bornMs: number) => {
+      for (let i = 0; i < count; i += 1) {
+        pieces.push({
+          x: width * (0.04 + Math.random() * 0.92),
+          y: -16 - Math.random() * 70,
+          vx: (Math.random() - 0.5) * 3.5,
+          vy: 2.2 + Math.random() * 4.5,
+          size: 6 + Math.random() * 7,
+          aspect: 0.42 + Math.random() * 0.5,
+          color: nextColor(),
+          shape: shapes[(i + 1) % shapes.length],
+          rotation: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.2,
+          tilt: Math.random() * Math.PI,
+          vTilt: 0.09 + Math.random() * 0.1,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayAmp: 0.45 + Math.random() * 0.65,
+          gravity: 0.14 + Math.random() * 0.06,
+          drag: 0.992,
+          bornMs,
+          lifeMs: 3900,
+        });
+      }
+    };
+
+    const spawnCenterFirework = (count: number, bornMs: number) => {
+      const burstShapes: ConfettiShape[] = ["star", "diamond", "star", "rect", "circle"];
+      for (let i = 0; i < count; i += 1) {
+        const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const speed = 4.5 + Math.random() * 11.5;
+        pieces.push({
+          x: width * 0.5 + (Math.random() - 0.5) * 24,
+          y: height * 0.5 + (Math.random() - 0.5) * 24,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 1.4,
+          size: 6 + Math.random() * 8,
+          aspect: 0.5 + Math.random() * 0.4,
+          color: nextColor(),
+          shape: burstShapes[i % burstShapes.length],
+          rotation: Math.random() * Math.PI * 2,
+          vRot: (Math.random() - 0.5) * 0.26,
+          tilt: Math.random() * Math.PI,
+          vTilt: 0.1 + Math.random() * 0.1,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayAmp: 0.15 + Math.random() * 0.3,
+          gravity: 0.16,
+          drag: 0.976,
+          bornMs,
+          lifeMs: 3200,
+        });
+      }
+    };
+
+    // Wave 1 immediately at 0ms
+    spawnCannons(120, 0);
+    let wave2Done = false;
+    let wave3Done = false;
+    let wave4Done = false;
 
     let rafId = 0;
     const startMs = performance.now();
-    const totalMs = 3400;
+    const totalMs = 4400;
 
     const frame = (now: number) => {
       const elapsed = now - startMs;
+
+      if (!wave2Done && elapsed >= 420) {
+        wave2Done = true;
+        spawnTopShower(90, elapsed);
+      }
+      if (!wave3Done && elapsed >= 1050) {
+        wave3Done = true;
+        spawnCenterFirework(85, elapsed);
+      }
+      if (!wave4Done && targetScore >= 75 && elapsed >= 1850) {
+        wave4Done = true;
+        spawnCannons(75, elapsed);
+      }
+
       ctx.clearRect(0, 0, width, height);
 
-      const fadeFactor =
-        elapsed > totalMs - 900
-          ? Math.max(0, (totalMs - elapsed) / 900)
+      const globalFade =
+        elapsed > totalMs - 800
+          ? Math.max(0, (totalMs - elapsed) / 800)
           : 1;
 
       for (const p of pieces) {
-        p.vy += 0.22;
-        p.vx *= 0.992;
+        const age = elapsed - p.bornMs;
+        if (age < 0 || age > p.lifeMs) {
+          continue;
+        }
+        p.vy += p.gravity;
+        p.vx *= p.drag;
+        p.vx += Math.sin(age * 0.008 + p.swayPhase) * p.swayAmp * 0.08;
         p.x += p.vx;
         p.y += p.vy;
         p.rotation += p.vRot;
+        p.tilt += p.vTilt;
+
+        const lifeFade =
+          age > p.lifeMs - 650 ? Math.max(0, (p.lifeMs - age) / 650) : 1;
+        const alpha = Math.min(globalFade, lifeFade);
+        if (alpha <= 0.01) {
+          continue;
+        }
 
         ctx.save();
-        ctx.globalAlpha = p.opacity * fadeFactor;
+        ctx.globalAlpha = alpha;
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rotation);
+        ctx.scale(1, Math.max(0.25, Math.abs(Math.cos(p.tilt))));
         ctx.fillStyle = p.color;
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+
+        if (p.shape === "circle") {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.shape === "diamond") {
+          const half = p.size * 0.52;
+          ctx.beginPath();
+          ctx.moveTo(0, -half);
+          ctx.lineTo(half * 0.72, 0);
+          ctx.lineTo(0, half);
+          ctx.lineTo(-half * 0.72, 0);
+          ctx.closePath();
+          ctx.fill();
+        } else if (p.shape === "star") {
+          drawFourPointStar(ctx, p.size * 0.58);
+        } else {
+          const h = p.size * p.aspect;
+          ctx.fillRect(-p.size / 2, -h / 2, p.size, h);
+        }
+
         ctx.restore();
       }
 
@@ -231,23 +405,24 @@ export function ScoreModal({
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", resize);
+      resizeObserver?.disconnect();
     };
-  }, [result.scorable, targetScore]);
+  }, [result.attemptId, result.scorable, targetScore]);
 
-  const steadiness = result.steadinessScore ?? 0;
-  const clarity = result.clarityScore ?? 0;
+  const unscorableLabel = getUnscorableLabel(result.reason);
 
   return (
     <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="score-modal-heading"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      ref={overlayRef}
+      className="celebration-overlay"
+      role="status"
+      aria-live="assertive"
+      aria-label={
+        result.scorable
+          ? `Your score is ${targetScore} out of 100`
+          : unscorableLabel
+      }
+      onClick={finishOnce}
     >
       {result.scorable && (
         <canvas
@@ -257,102 +432,47 @@ export function ScoreModal({
         />
       )}
 
-      <div className="score-modal-card">
-        <button
-          type="button"
-          className="modal-close-btn"
-          aria-label="Close score"
-          onClick={onClose}
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
-
+      <div className="celebration-stage">
         {result.scorable ? (
           <>
-            <h2 id="score-modal-heading" className="score-modal-heading">
-              {getScoreHeadline(targetScore)}
-            </h2>
-            {songTitle && <p className="score-modal-song">{songTitle}</p>}
-
-            <div className="score-modal-number-wrap">
-              <span className="score-modal-number tabular">{displayScore}</span>
-              <span className="score-modal-denom tabular">/ 100</span>
+            <div className="celebration-scale-wrap">
+              <span
+                className="celebration-ring celebration-ring--1"
+                aria-hidden="true"
+              />
+              <span
+                className="celebration-ring celebration-ring--2"
+                aria-hidden="true"
+              />
+              <span
+                className="celebration-ring celebration-ring--3"
+                aria-hidden="true"
+              />
+              {landed && (
+                <span
+                  className="celebration-ring celebration-ring--burst"
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                className={`score-celebration-num tabular ${
+                  landed ? "score-celebration-num--pop" : ""
+                }`}
+              >
+                {displayScore}
+              </span>
             </div>
-
-            <div className="score-modal-meters">
-              <div className="score-meter-row">
-                <div className="score-meter-labels">
-                  <span>Note steadiness</span>
-                  <span className="tabular">{steadiness}%</span>
-                </div>
-                <div className="meter-track">
-                  <div
-                    className="meter-fill"
-                    style={{ width: `${steadiness}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="score-meter-row">
-                <div className="score-meter-labels">
-                  <span>Tone clarity</span>
-                  <span className="tabular">{clarity}%</span>
-                </div>
-                <div className="meter-track">
-                  <div
-                    className="meter-fill"
-                    style={{
-                      width: `${clarity}%`,
-                      backgroundColor: "var(--color-ready)",
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <p className="score-modal-note">{result.explanation}</p>
           </>
         ) : (
           <>
-            <div className="score-unscorable-icon">
-              <AlertCircle size={28} color="#EEA298" aria-hidden="true" />
+            <div className="celebration-scale-wrap">
+              <span className="score-celebration-num score-celebration-num--muted tabular">
+                --
+              </span>
             </div>
-            <h2 id="score-modal-heading" className="score-modal-heading">
-              Couldn&apos;t hear enough clear singing
-            </h2>
-            {songTitle && <p className="score-modal-song">{songTitle}</p>}
-            <p className="score-modal-note" style={{ marginTop: 6 }}>
-              {result.message}
-            </p>
+            <p className="celebration-short-note">{unscorableLabel}</p>
           </>
         )}
-
-        <div className="modal-actions">
-          <button
-            ref={primaryBtnRef}
-            type="button"
-            className="btn-primary"
-            onClick={onSingAgain}
-          >
-            <RotateCcw size={15} aria-hidden="true" />
-            <span>{result.scorable ? "Sing Again" : "Try Again"}</span>
-          </button>
-
-          {hasNextInQueue && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={onPlayNext}
-            >
-              <span>Play Next</span>
-              <ArrowRight size={15} aria-hidden="true" />
-            </button>
-          )}
-
-          <button type="button" className="btn-secondary" onClick={onClose}>
-            <span>Close</span>
-          </button>
-        </div>
       </div>
     </div>
   );

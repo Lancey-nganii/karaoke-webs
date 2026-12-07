@@ -27,7 +27,7 @@ colors:
 typography:
   score:
     fontFamily: "Figtree, system-ui, sans-serif"
-    fontSize: "72px"
+    fontSize: "160px"
     fontWeight: "700"
     lineHeight: "1"
     letterSpacing: "-0.04em"
@@ -123,7 +123,7 @@ VideOK uses low-glare walnut-charcoal grounds (`#1d1a18`), smoked-umber rows (`#
 
 ## Colors & Typography
 
-- **Primary:** Amber Ochre (`#d9944a`, hover `#e3a35d`) for primary CTAs (`Queue`, `Search`, `Sing with Mic`, `Copy Invite Link`), active mic dot, and the centered `0–100` score numeral.
+- **Primary:** Amber Ochre (`#d9944a`, hover `#e3a35d`) for primary CTAs (`Queue`, `Search`, `Start Singing`, `Copy Invite Link`), active mic dot, and the centered `0–100` score numeral.
 - **Secondary:** Sage Moss (`#7ba382`, text `#a5cba9`) for `Queued`, `Next` wait indicators, and active room status.
 - **Font:** `Figtree` (`400`–`700` variable WOFF2, self-hosted in `public/fonts/`) with `tabular-nums` for durations, wait estimates, and scores.
 
@@ -131,7 +131,7 @@ VideOK uses low-glare walnut-charcoal grounds (`#1d1a18`), smoked-umber rows (`#
 
 - **3-zone desktop shell:** Left navigation (`224px`), center search/results/stage (`1fr`), and pinned right `Up Next` queue (`344px`).
 - **Song rows:** Single-column horizontal rows (`thumbnail | title + artist | Play + Queue`) so every button aligns down one vertical edge.
-- **Centered Score Modal:** Pop-out overlay (`#231e1b` / `#382b20` warm halo) with count-up numeral and warm canvas confetti when a scored song finishes.
+- **Celebration & Countdown Overlays:** Borderless floating `0–100` score numeral with multi-wave warm confetti, expanding ripple rings, applause audio, and 3-second auto-queue countdown.
 
 ## Do's and Don'ts
 

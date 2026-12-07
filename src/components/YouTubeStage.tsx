@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Mic, Play, RefreshCw } from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
 import { formatDuration } from "@/lib/duration";
 import type { MicStatus } from "@/lib/scoring/mic-controller";
 import type { PlayerPlaybackState } from "@/lib/scoring/scorer";
-import type { KaraokeTrack, ScoringMode } from "@/lib/types";
+import type { KaraokeTrack } from "@/lib/types";
 import { StageControls } from "./StageControls";
 
 interface YTPlayerInstance {
@@ -112,19 +112,13 @@ interface YouTubeStageProps {
   isFullStage: boolean;
   hidden?: boolean;
   hasChosenMode: boolean;
-  scoringMode: ScoringMode;
   micStatus: MicStatus;
   micMessage: string | null;
-  micMeterLevel: number;
-  micClipped: boolean;
-  micCalibrating: boolean;
   hasNextInQueue: boolean;
   hasAlternateVersions: boolean;
   searchQuery: string;
+  stageOverlay?: ReactNode;
   onStartWithMic: () => void;
-  onPlayWithoutScoring: () => void;
-  onMicCheck: () => void;
-  onTurnOffMic: () => void;
   onToggleFullStage: () => void;
   onTryAnotherVersion: () => void;
   onNextInQueue: () => void;
@@ -146,19 +140,13 @@ export function YouTubeStage({
   isFullStage,
   hidden = false,
   hasChosenMode,
-  scoringMode,
   micStatus,
   micMessage,
-  micMeterLevel,
-  micClipped,
-  micCalibrating,
   hasNextInQueue,
   hasAlternateVersions,
   searchQuery,
+  stageOverlay,
   onStartWithMic,
-  onPlayWithoutScoring,
-  onMicCheck,
-  onTurnOffMic,
   onToggleFullStage,
   onTryAnotherVersion,
   onNextInQueue,
@@ -178,6 +166,7 @@ export function YouTubeStage({
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
 
   const videoId = track?.videoId ?? null;
   const attemptRef = useRef(attemptId);
@@ -443,23 +432,70 @@ export function YouTubeStage({
     }
   };
 
-  const handleRequestFullscreen = () => {
-    const el = stageContainerRef.current;
-    if (!el || typeof el.requestFullscreen !== "function") {
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const fsEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      setIsNativeFullscreen(Boolean(fsEl && fsEl === stageContainerRef.current));
+    };
+
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    document.addEventListener("webkitfullscreenchange", syncFullscreen);
+    syncFullscreen();
+
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      document.removeEventListener("webkitfullscreenchange", syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleNativeFullscreen = () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeFs =
+      doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+
+    if (activeFs) {
+      if (typeof document.exitFullscreen === "function") {
+        void document.exitFullscreen().catch(() => undefined);
+      } else if (typeof doc.webkitExitFullscreen === "function") {
+        void doc.webkitExitFullscreen();
+      }
       return;
     }
-    void el.requestFullscreen().catch(() => undefined);
+
+    const el = stageContainerRef.current as
+      | (HTMLElement & {
+          webkitRequestFullscreen?: () => Promise<void> | void;
+        })
+      | null;
+    if (!el) {
+      return;
+    }
+    if (typeof el.requestFullscreen === "function") {
+      void el.requestFullscreen().catch(() => undefined);
+    } else if (typeof el.webkitRequestFullscreen === "function") {
+      void el.webkitRequestFullscreen();
+    }
   };
 
   const isPlaying = playbackState === "playing";
   const showYouTubeLayer = Boolean(track && !playerError);
+  const needsMicPrompt =
+    micStatus === "denied" ||
+    micStatus === "unavailable" ||
+    micStatus === "disconnected";
 
   return (
     <section
       ref={stageContainerRef}
       className={`stage-frame ${isFullStage ? "stage-frame--full" : ""} ${
-        !track || hidden ? "stage-frame--collapsed" : ""
-      }`}
+        isNativeFullscreen ? "stage-frame--native-fs" : ""
+      } ${!track || hidden ? "stage-frame--collapsed" : ""}`}
       aria-label="Karaoke stage"
     >
       {track && !hidden && (
@@ -497,22 +533,26 @@ export function YouTubeStage({
           <div className="stage-overlay-card">
             <h3 className="stage-overlay-title">{track.title}</h3>
             <p className="stage-overlay-copy">{track.artist}</p>
+            {micMessage && needsMicPrompt && (
+              <p className="stage-overlay-copy stage-overlay-copy--error">
+                {micMessage}
+              </p>
+            )}
             <div className="btn-row">
               <button
                 type="button"
                 className="btn-primary"
+                disabled={micStatus === "requesting"}
                 onClick={onStartWithMic}
               >
                 <Mic size={16} aria-hidden="true" />
-                <span>Sing with Mic</span>
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={onPlayWithoutScoring}
-              >
-                <Play size={15} aria-hidden="true" />
-                <span>Just Play</span>
+                <span>
+                  {micStatus === "requesting"
+                    ? "Starting Mic..."
+                    : needsMicPrompt
+                      ? "Allow Mic & Sing"
+                      : "Start Singing"}
+                </span>
               </button>
             </div>
           </div>
@@ -576,25 +616,21 @@ export function YouTubeStage({
         <StageControls
           track={track}
           hasChosenMode={hasChosenMode}
-          scoringMode={scoringMode}
           micStatus={micStatus}
           micMessage={micMessage}
-          micMeterLevel={micMeterLevel}
-          micClipped={micClipped}
-          micCalibrating={micCalibrating}
           isPlaying={isPlaying}
           isFullStage={isFullStage}
+          isNativeFullscreen={isNativeFullscreen}
           hasNextInQueue={hasNextInQueue}
           onStartWithMic={onStartWithMic}
-          onPlayWithoutScoring={onPlayWithoutScoring}
-          onMicCheck={onMicCheck}
-          onTurnOffMic={onTurnOffMic}
           onTogglePlayPause={handleTogglePlayPause}
           onToggleFullStage={onToggleFullStage}
-          onRequestNativeFullscreen={handleRequestFullscreen}
+          onToggleNativeFullscreen={handleToggleNativeFullscreen}
           onNextInQueue={onNextInQueue}
         />
       )}
+
+      {stageOverlay}
     </section>
   );
 }

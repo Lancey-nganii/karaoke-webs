@@ -498,6 +498,39 @@ button {
   display: none;
 }
 
+.stage-frame:fullscreen,
+.stage-frame:-webkit-full-screen,
+.stage-frame--native-fs {
+  position: relative;
+  width: 100vw;
+  height: 100dvh;
+  border-radius: 0;
+  padding: 16px 24px 18px;
+  background: var(--color-video-matte);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stage-frame:fullscreen .player-viewport,
+.stage-frame:-webkit-full-screen .player-viewport,
+.stage-frame--native-fs .player-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-md);
+}
+
+.stage-frame:fullscreen .celebration-overlay,
+.stage-frame:-webkit-full-screen .celebration-overlay,
+.stage-frame--native-fs .celebration-overlay {
+  position: absolute;
+  inset: 0;
+}
+
 .stage-header {
   display: flex;
   flex-wrap: wrap;
@@ -621,6 +654,10 @@ button {
   text-wrap: pretty;
 }
 
+.stage-overlay-copy--error {
+  color: var(--color-danger-text);
+}
+
 /* Controls & Buttons */
 .stage-controls-wrap {
   display: flex;
@@ -734,62 +771,6 @@ button {
   justify-content: center;
   gap: 7px;
   white-space: nowrap;
-}
-
-/* Mic Meter */
-.mic-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
-  background-color: var(--color-surface);
-}
-
-.meter-group {
-  flex: 1;
-  min-width: 190px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.meter-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-
-.meter-pct {
-  font-size: 13px;
-  color: var(--color-text-muted);
-}
-
-.meter-track {
-  flex: 1;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-video-matte);
-  overflow: hidden;
-}
-
-.meter-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background-color: var(--color-accent);
-  transition: width 70ms linear, background-color 150ms var(--ease-standard);
-}
-
-.meter-fill--clip {
-  background-color: var(--color-danger);
-}
-
-.mic-tip {
-  font-size: 13px;
-  color: var(--color-text-quiet);
 }
 
 /* Guest Now Playing Strip */
@@ -1151,7 +1132,7 @@ button {
   opacity: 0.7;
 }
 
-/* Modals & Centered Score Popout + Confetti */
+/* Modals & Borderless Celebration / Countdown Overlays */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1162,15 +1143,6 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.confetti-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 81;
 }
 
 @keyframes modalReveal {
@@ -1184,22 +1156,215 @@ button {
   }
 }
 
-.score-modal-card {
-  position: relative;
-  z-index: 82;
+@keyframes celebrationFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes scoreEnter {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes scoreLandPop {
+  0% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ringExpand {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@keyframes countdownPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes countdownRing {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.5);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+.celebration-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(
+    circle at 50% 48%,
+    rgba(52, 40, 30, 0.78) 0%,
+    rgba(20, 18, 16, 0.88) 72%
+  );
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  cursor: pointer;
+  animation: celebrationFadeIn 240ms var(--ease-out-expo);
+}
+
+.celebration-overlay--countdown {
+  cursor: default;
+}
+
+.confetti-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  max-width: 440px;
-  background: radial-gradient(circle at 50% 25%, #382b20 0%, #231e1b 74%);
-  border: 1px solid var(--color-border-stage);
-  border-radius: var(--radius-modal);
-  padding: 28px 26px 24px;
-  box-shadow: 0 24px 64px rgba(20, 18, 16, 0.55);
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.celebration-stage {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   text-align: center;
-  gap: 14px;
-  animation: modalReveal 260ms var(--ease-out-expo);
+  gap: 10px;
+  pointer-events: none;
+}
+
+.celebration-scale-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.score-celebration-num {
+  position: relative;
+  z-index: 2;
+  font-size: 160px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--color-accent);
+  text-shadow: 0 10px 32px rgba(20, 18, 16, 0.65);
+  animation: scoreEnter 520ms var(--ease-out-expo) both;
+}
+
+.score-celebration-num--pop {
+  animation: scoreLandPop 420ms var(--ease-out-expo) both;
+}
+
+.score-celebration-num--muted {
+  color: var(--color-text-secondary);
+}
+
+.celebration-short-note {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.celebration-ring {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  border: 2px solid rgba(217, 148, 74, 0.55);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.celebration-ring--1 {
+  animation: ringExpand 1400ms var(--ease-out-expo) 0ms both;
+}
+
+.celebration-ring--2 {
+  border-color: rgba(240, 233, 222, 0.35);
+  animation: ringExpand 1400ms var(--ease-out-expo) 220ms both;
+}
+
+.celebration-ring--3 {
+  border-color: rgba(165, 203, 169, 0.45);
+  animation: ringExpand 1400ms var(--ease-out-expo) 440ms both;
+}
+
+.celebration-ring--burst {
+  border-color: rgba(217, 148, 74, 0.72);
+  animation: ringExpand 1200ms var(--ease-out-expo) 0ms both;
+}
+
+.countdown-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.countdown-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--color-text);
+  max-width: 34ch;
+  text-wrap: pretty;
+}
+
+.countdown-artist {
+  font-size: 15px;
+  color: var(--color-text-secondary);
+}
+
+.countdown-num-wrap {
+  margin-top: 10px;
+}
+
+.countdown-num {
+  animation: countdownPop 460ms var(--ease-out-expo) both;
+}
+
+.countdown-ring {
+  border-color: rgba(217, 148, 74, 0.5);
+  animation: countdownRing 820ms var(--ease-out-expo) both;
 }
 
 .modal-close-btn {
@@ -1218,85 +1383,6 @@ button {
 .modal-close-btn:hover {
   background-color: var(--color-surface);
   color: var(--color-text);
-}
-
-.score-modal-heading {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--color-text);
-  margin-top: 4px;
-}
-
-.score-modal-song {
-  font-size: 14px;
-  color: var(--color-text-muted);
-  max-width: 36ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.score-modal-number-wrap {
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 8px;
-  margin: 4px 0;
-}
-
-.score-modal-number {
-  font-size: 72px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.04em;
-  color: var(--color-accent);
-}
-
-.score-modal-denom {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-}
-
-.score-modal-meters {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 0;
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.score-meter-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.score-meter-labels {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-}
-
-.score-modal-note {
-  font-size: 14px;
-  color: var(--color-text-muted);
-  max-width: 40ch;
-  text-wrap: pretty;
-}
-
-.score-unscorable-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background-color: var(--color-danger-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .modal-actions {
@@ -1638,6 +1724,10 @@ button {
 
   .mobile-tab-btn--active {
     color: var(--color-accent);
+  }
+
+  .celebration-scale-wrap {
+    transform: scale(0.65);
   }
 }
 

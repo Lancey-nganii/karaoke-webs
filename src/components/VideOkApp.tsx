@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, ExternalLink, Users } from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
 import { filterLocalCatalog } from "@/lib/catalog";
+import { unlockCelebrationAudio } from "@/lib/scoring/celebration-sound";
 import { MicController, type MicStatus } from "@/lib/scoring/mic-controller";
 import type { PitchFrameMeasurement } from "@/lib/scoring/mpm";
 import {
@@ -25,7 +26,6 @@ import type {
   KaraokeTrack,
   QueueItem,
   ScoreResult,
-  ScoringMode,
   SearchApiResponse,
   VideoCheckApiResponse,
 } from "@/lib/types";
@@ -37,6 +37,7 @@ import { QueueRail, type DisplayQueueItem } from "./QueueRail";
 import { ScoreModal } from "./ScoreModal";
 import { SearchBar } from "./SearchBar";
 import { SongCard } from "./SongCard";
+import { UpNextCountdown } from "./UpNextCountdown";
 import { YouTubeStage } from "./YouTubeStage";
 
 function createAttemptId(): string {
@@ -77,15 +78,14 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
   const [activeTrack, setActiveTrack] = useState<KaraokeTrack | null>(null);
   const [attemptId, setAttemptId] = useState<string>("init");
   const [hasChosenMode, setHasChosenMode] = useState(false);
-  const [scoringMode, setScoringMode] = useState<ScoringMode>("mic");
   const [scoreResult, setScoreResult] = useState<ScoreResult | null>(null);
+  const [nextCountdown, setNextCountdown] = useState<{
+    secondsLeft: number;
+    track: KaraokeTrack;
+  } | null>(null);
 
   const [micStatus, setMicStatus] = useState<MicStatus>("idle");
   const [micMessage, setMicMessage] = useState<string | null>(null);
-  const [micMeterLevel, setMicMeterLevel] = useState(0);
-  const [micClipped, setMicClipped] = useState(false);
-  const [micCalibrating, setMicCalibrating] = useState(false);
-  const [ambientRms, setAmbientRms] = useState(0);
 
   const micControllerRef = useRef<MicController | null>(null);
   const scorerRef = useRef<KaraokeTakeScorer | null>(null);
@@ -102,10 +102,11 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
   });
   const activeAttemptRef = useRef(attemptId);
   activeAttemptRef.current = attemptId;
-  const scoringModeRef = useRef(scoringMode);
-  scoringModeRef.current = scoringMode;
   const hasChosenModeRef = useRef(hasChosenMode);
   hasChosenModeRef.current = hasChosenMode;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const finalizedAttemptRef = useRef<string | null>(null);
 
   useEffect(() => {
     setQueue(loadQueue());
@@ -144,22 +145,13 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
       onStatusChange: (status, detail) => {
         setMicStatus(status);
         setMicMessage(detail ?? null);
-        if (status !== "active") {
-          setMicMeterLevel(0);
-          setMicClipped(false);
-        }
       },
       onMeasurement: (measurement: PitchFrameMeasurement) => {
-        const visualLevel = Math.min(1, Math.sqrt(measurement.rms) * 2.2);
-        setMicMeterLevel(visualLevel);
-        setMicClipped(measurement.clipped);
-
         const scorer = scorerRef.current;
         const clock = playbackClockRef.current;
         if (
           scorer &&
           hasChosenModeRef.current &&
-          scoringModeRef.current === "mic" &&
           clock.attemptId === scorer.attemptId
         ) {
           scorer.pushFrame({
@@ -188,12 +180,17 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
   }, []);
 
   const startFreshAttempt = useCallback(
-    (track: KaraokeTrack, autoStartMode?: ScoringMode) => {
+    async (track: KaraokeTrack, immediateStart = true) => {
+      unlockCelebrationAudio();
       const nextAttemptId = createAttemptId();
+      finalizedAttemptRef.current = null;
+      activeAttemptRef.current = nextAttemptId;
       setActiveTrack(track);
       setAttemptId(nextAttemptId);
       setScoreResult(null);
+      setNextCountdown(null);
       setMicMessage(null);
+      setHasChosenMode(false);
       playbackClockRef.current = {
         attemptId: nextAttemptId,
         videoId: track.videoId,
@@ -204,70 +201,43 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
         attemptId: nextAttemptId,
         videoId: track.videoId,
         durationSec: track.durationSec,
-        ambientRms,
       });
-
-      if (autoStartMode) {
-        setScoringMode(autoStartMode);
-        setHasChosenMode(true);
-      } else {
-        setHasChosenMode(false);
-        stopMic();
-      }
 
       setRecents((prev) => {
         const filtered = prev.filter((item) => item.videoId !== track.videoId);
         return [track, ...filtered].slice(0, 8);
       });
+
+      if (!immediateStart) {
+        return;
+      }
+      const ok = await micControllerRef.current?.ensureStarted();
+      if (activeAttemptRef.current !== nextAttemptId) {
+        return;
+      }
+      if (ok) {
+        setHasChosenMode(true);
+      }
     },
-    [ambientRms, stopMic],
+    [],
   );
 
   const handleStartWithMic = useCallback(async () => {
     if (!activeTrack) {
       return;
     }
-    setScoringMode("mic");
-    setHasChosenMode(true);
-    setScoreResult(null);
-    const ok = await micControllerRef.current?.start();
-    if (!ok) {
-      setScoringMode("no_mic");
+    unlockCelebrationAudio();
+    const attemptSnapshot = activeAttemptRef.current;
+    const ok = await micControllerRef.current?.ensureStarted();
+    if (activeAttemptRef.current !== attemptSnapshot) {
+      return;
+    }
+    if (ok) {
+      setScoreResult(null);
+      setNextCountdown(null);
+      setHasChosenMode(true);
     }
   }, [activeTrack]);
-
-  const handlePlayWithoutScoring = useCallback(() => {
-    if (!activeTrack) {
-      return;
-    }
-    stopMic();
-    setScoringMode("no_mic");
-    setHasChosenMode(true);
-    setScoreResult(null);
-  }, [activeTrack, stopMic]);
-
-  const handleMicCheck = useCallback(async () => {
-    if (!micControllerRef.current || micCalibrating) {
-      return;
-    }
-    setMicCalibrating(true);
-    const measured = await micControllerRef.current.calibrateAmbient(900);
-    setAmbientRms(measured);
-    if (activeTrack) {
-      scorerRef.current = new KaraokeTakeScorer({
-        attemptId,
-        videoId: activeTrack.videoId,
-        durationSec: activeTrack.durationSec,
-        ambientRms: measured,
-      });
-    }
-    setMicCalibrating(false);
-  }, [micCalibrating, activeTrack, attemptId]);
-
-  const handleTurnOffMic = useCallback(() => {
-    stopMic();
-    setScoringMode("no_mic");
-  }, [stopMic]);
 
   const handlePlaybackTick = useCallback(
     (
@@ -291,17 +261,41 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   const finalizeCurrentTake = useCallback(
     (endedAttemptId: string) => {
-      if (endedAttemptId !== activeAttemptRef.current) {
+      if (
+        endedAttemptId !== activeAttemptRef.current ||
+        finalizedAttemptRef.current === endedAttemptId
+      ) {
         return;
       }
+      finalizedAttemptRef.current = endedAttemptId;
       const scorer = scorerRef.current;
-      stopMic();
-      if (scorer && scoringModeRef.current === "mic") {
+      if (queueRef.current.length === 0) {
+        stopMic();
+      }
+      if (scorer) {
         setScoreResult(scorer.finalize());
+      } else if (queueRef.current.length > 0) {
+        setNextCountdown({
+          secondsLeft: 3,
+          track: queueRef.current[0].track,
+        });
       }
     },
     [stopMic],
   );
+
+  const handleScoreComplete = useCallback(() => {
+    setScoreResult(null);
+    const upcoming = queueRef.current[0];
+    if (upcoming) {
+      setNextCountdown({
+        secondsLeft: 3,
+        track: upcoming.track,
+      });
+    } else {
+      stopMic();
+    }
+  }, [stopMic]);
 
   const handlePlayerBroken = useCallback(() => {
     stopMic();
@@ -337,7 +331,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
         return;
       }
       setQueue((prev) => prev.filter((item) => item.queueId !== queueId));
-      startFreshAttempt(target.track);
+      void startFreshAttempt(target.track);
     },
     [queue, startFreshAttempt],
   );
@@ -348,8 +342,36 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
     }
     const [first, ...rest] = queue;
     setQueue(rest);
-    startFreshAttempt(first.track);
+    void startFreshAttempt(first.track);
   }, [queue, startFreshAttempt]);
+
+  const advanceQueueRef = useRef(handleNextInQueue);
+  advanceQueueRef.current = handleNextInQueue;
+
+  const countdownStep = nextCountdown?.secondsLeft ?? null;
+  useEffect(() => {
+    if (countdownStep === null) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const upcoming = queueRef.current[0];
+      if (!upcoming) {
+        setNextCountdown(null);
+        stopMic();
+        return;
+      }
+      if (countdownStep > 1) {
+        setNextCountdown({
+          secondsLeft: countdownStep - 1,
+          track: upcoming.track,
+        });
+      } else {
+        setNextCountdown(null);
+        advanceQueueRef.current();
+      }
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [countdownStep, stopMic]);
 
   const handleMoveQueue = useCallback(
     (queueId: string, direction: "up" | "down") => {
@@ -376,6 +398,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   const handleClearQueue = useCallback(() => {
     setQueue([]);
+    setNextCountdown(null);
   }, []);
 
   const handleSubmitSearch = useCallback(async () => {
@@ -462,7 +485,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
   const handleTryAnotherVersion = useCallback(() => {
     if (alternateVersions.length > 0) {
-      startFreshAttempt(alternateVersions[0]);
+      void startFreshAttempt(alternateVersions[0]);
     }
   }, [alternateVersions, startFreshAttempt]);
 
@@ -524,7 +547,8 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
         !isEditing &&
         tag !== "button" &&
         tag !== "a" &&
-        !scoreResult
+        !scoreResult &&
+        !nextCountdown
       ) {
         if (activeTrack && hasChosenMode) {
           event.preventDefault();
@@ -535,7 +559,14 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeView, activeTrack, hasChosenMode, scoreResult, handleToggleFullStage]);
+  }, [
+    activeView,
+    activeTrack,
+    hasChosenMode,
+    scoreResult,
+    nextCountdown,
+    handleToggleFullStage,
+  ]);
 
   const isStageView = activeView === "stage";
   const displayedTracks =
@@ -632,19 +663,22 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
           volume={volume}
           isFullStage={isStageView}
           hasChosenMode={hasChosenMode}
-          scoringMode={scoringMode}
           micStatus={micStatus}
           micMessage={micMessage}
-          micMeterLevel={micMeterLevel}
-          micClipped={micClipped}
-          micCalibrating={micCalibrating}
           hasNextInQueue={queue.length > 0}
           hasAlternateVersions={alternateVersions.length > 0}
           searchQuery={query}
+          stageOverlay={
+            scoreResult ? (
+              <ScoreModal result={scoreResult} onComplete={handleScoreComplete} />
+            ) : nextCountdown ? (
+              <UpNextCountdown
+                secondsLeft={nextCountdown.secondsLeft}
+                track={nextCountdown.track}
+              />
+            ) : null
+          }
           onStartWithMic={handleStartWithMic}
-          onPlayWithoutScoring={handlePlayWithoutScoring}
-          onMicCheck={handleMicCheck}
-          onTurnOffMic={handleTurnOffMic}
           onToggleFullStage={handleToggleFullStage}
           onTryAnotherVersion={handleTryAnotherVersion}
           onNextInQueue={handleNextInQueue}
@@ -720,7 +754,9 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
                       isQueued={queuedIds.has(track.videoId)}
                       isActive={activeTrack?.videoId === track.videoId}
                       onQueueToggle={handleQueueToggle}
-                      onSingNow={(chosen) => startFreshAttempt(chosen)}
+                      onSingNow={(chosen) => {
+                        void startFreshAttempt(chosen);
+                      }}
                     />
                   ))}
                 </div>
@@ -751,7 +787,9 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
                       isQueued={queuedIds.has(track.videoId)}
                       isActive={activeTrack?.videoId === track.videoId}
                       onQueueToggle={handleQueueToggle}
-                      onSingNow={(chosen) => startFreshAttempt(chosen)}
+                      onSingNow={(chosen) => {
+                        void startFreshAttempt(chosen);
+                      }}
                     />
                   ))}
                 </div>
@@ -776,24 +814,7 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
       {!isStageView && (
         <MobileMiniBar
           track={activeTrack}
-          micStatus={micStatus}
           onOpenStage={() => handleSelectView("stage")}
-        />
-      )}
-
-      {scoreResult && (
-        <ScoreModal
-          result={scoreResult}
-          songTitle={activeTrack?.title}
-          hasNextInQueue={queue.length > 0}
-          onSingAgain={() => {
-            if (activeTrack) {
-              startFreshAttempt(activeTrack, "mic");
-              void micControllerRef.current?.start();
-            }
-          }}
-          onPlayNext={handleNextInQueue}
-          onClose={() => setScoreResult(null)}
         />
       )}
 

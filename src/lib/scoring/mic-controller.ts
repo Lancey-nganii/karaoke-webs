@@ -43,6 +43,20 @@ export class MicController {
     this.callbacks.onStatusChange?.(status, detail);
   }
 
+  async ensureStarted(): Promise<boolean> {
+    if (
+      this.status === "active" &&
+      this.stream &&
+      this.stream.getAudioTracks().some((track) => track.readyState === "live")
+    ) {
+      if (this.audioContext && this.audioContext.state === "suspended") {
+        await this.audioContext.resume().catch(() => undefined);
+      }
+      return true;
+    }
+    return this.start();
+  }
+
   async start(): Promise<boolean> {
     if (
       typeof navigator === "undefined" ||
@@ -77,12 +91,12 @@ export class MicController {
       if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
         this.setStatus(
           "denied",
-          "Microphone permission was denied. You can still play without scoring.",
+          "Please allow microphone access to sing and get scored.",
         );
       } else {
         this.setStatus(
           "unavailable",
-          "No usable microphone was found. Playback works without scoring.",
+          "No microphone found. Connect a microphone to start singing.",
         );
       }
       return false;
