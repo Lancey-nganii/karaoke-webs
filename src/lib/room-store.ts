@@ -1,5 +1,6 @@
 import "server-only";
 
+import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   generateInviteToken,
@@ -19,10 +20,86 @@ import type {
   RoomQueueItem,
   RoomStateResponse,
   RoomSummary,
+  ScoreResult,
+  UnscorableReason,
 } from "./types";
 
 const MAX_ACTIVE_MEMBERS = 30;
 const MAX_QUEUE_ITEMS = 50;
+
+const VALID_UNSCORABLE_REASONS = new Set<UnscorableReason>([
+  "insufficient_singing",
+  "insufficient_phrases",
+  "excessive_clipping",
+  "excessive_noise",
+  "seek_bypassed",
+  "mic_unavailable",
+]);
+
+function sanitizeAttemptId(raw: unknown): string | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 80) {
+    return null;
+  }
+  return trimmed;
+}
+
+function toFiniteNonNeg(raw: unknown, fallback = 0): number {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0
+    ? raw
+    : fallback;
+}
+
+function clampIntScore(raw: unknown): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return null;
+  }
+  return Math.max(0, Math.min(100, Math.round(raw)));
+}
+
+function sanitizeRemoteScoreResult(
+  raw: unknown,
+  attemptId: string,
+  videoId: string,
+): ScoreResult {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new RoomStoreError("bad_request", "Invalid score payload.");
+  }
+  const rec = raw as Record<string, unknown>;
+  let scorable = Boolean(rec.scorable);
+  const totalScore = scorable ? clampIntScore(rec.totalScore) : null;
+  let reason: UnscorableReason | undefined =
+    typeof rec.reason === "string" &&
+    VALID_UNSCORABLE_REASONS.has(rec.reason as UnscorableReason)
+      ? (rec.reason as UnscorableReason)
+      : undefined;
+
+  if (scorable && totalScore === null) {
+    scorable = false;
+    reason = reason ?? "insufficient_singing";
+  }
+
+  return {
+    attemptId,
+    videoId,
+    scorable,
+    totalScore,
+    steadinessScore: scorable ? clampIntScore(rec.steadinessScore) : null,
+    clarityScore: scorable ? clampIntScore(rec.clarityScore) : null,
+    voicedDurationSec: toFiniteNonNeg(rec.voicedDurationSec),
+    phraseCount: Math.floor(toFiniteNonNeg(rec.phraseCount)),
+    segmentCount: Math.floor(toFiniteNonNeg(rec.segmentCount)),
+    clippedRatio: Math.min(1, toFiniteNonNeg(rec.clippedRatio)),
+    ...(reason ? { reason } : {}),
+    message:
+      typeof rec.message === "string" ? rec.message.slice(0, 240) : "",
+    explanation:
+      typeof rec.explanation === "string" ? rec.explanation.slice(0, 240) : "",
+  };
+}
 
 export interface RoomRow {
   id: number;
@@ -34,6 +111,11 @@ export interface RoomRow {
   current_playback_state: RoomPlaybackState;
   last_score: number | null;
   last_score_title: string | null;
+  active_mic_member_id?: number | null;
+  active_mic_name?: string | null;
+  current_attempt_id?: string | null;
+  pending_score_attempt_id?: string | null;
+  pending_score_result?: ScoreResult | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -102,6 +184,11 @@ function toRoomSummary(row: RoomRow): RoomSummary {
     currentPlaybackState: row.current_playback_state,
     lastScore: row.last_score,
     lastScoreTitle: row.last_score_title,
+    activeMicMemberId: row.active_mic_member_id ?? null,
+    activeMicName: row.active_mic_name ?? null,
+    currentAttemptId: row.current_attempt_id ?? null,
+    pendingScoreAttemptId: row.pending_score_attempt_id ?? null,
+    pendingScoreResult: row.pending_score_result ?? null,
     version: row.version,
     expiresAt: row.expires_at,
   };
@@ -424,9 +511,11 @@ export async function updateRoomHost(
     rotateInvite?: boolean;
     name?: unknown;
     currentTrack?: KaraokeTrack | null;
+    currentAttemptId?: string | null;
     currentPlaybackState?: RoomPlaybackState;
     lastScore?: number | null;
     lastScoreTitle?: string | null;
+    clearActiveMic?: boolean;
   },
   db: SupabaseClient = getSupabaseAdmin(),
 ): Promise<Extract<RoomStateResponse, { status: "ok" }>> {
@@ -453,6 +542,19 @@ export async function updateRoomHost(
   }
   if (patch.currentTrack !== undefined) {
     updates.current_track = patch.currentTrack;
+    if (patch.currentTrack === null) {
+      updates.current_attempt_id = null;
+      updates.pending_score_attempt_id = null;
+      updates.pending_score_result = null;
+    }
+  }
+  if (patch.currentAttemptId !== undefined) {
+    const cleanAttempt = sanitizeAttemptId(patch.currentAttemptId);
+    updates.current_attempt_id = cleanAttempt;
+    if (cleanAttempt !== (room.current_attempt_id ?? null)) {
+      updates.pending_score_attempt_id = null;
+      updates.pending_score_result = null;
+    }
   }
   if (patch.currentPlaybackState !== undefined) {
     updates.current_playback_state = patch.currentPlaybackState;
@@ -465,6 +567,10 @@ export async function updateRoomHost(
   }
   if (patch.lastScoreTitle !== undefined) {
     updates.last_score_title = patch.lastScoreTitle;
+  }
+  if (patch.clearActiveMic === true) {
+    updates.active_mic_member_id = null;
+    updates.active_mic_name = null;
   }
 
   const { data, error } = await db
@@ -540,7 +646,19 @@ export async function revokeMember(
     .update({ revoked_at: new Date().toISOString() })
     .eq("id", targetMemberId);
 
-  await bumpRoomVersion(db, room.id, room.version);
+  if (room.active_mic_member_id === targetMemberId) {
+    await db
+      .from("videok_rooms")
+      .update({
+        active_mic_member_id: null,
+        active_mic_name: null,
+        version: room.version + 1,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", room.id);
+  } else {
+    await bumpRoomVersion(db, room.id, room.version);
+  }
 
   if (isSelfLeave) {
     return null;
@@ -627,6 +745,7 @@ export async function mutateRoomQueueItem(
   action: "move_up" | "move_down" | "play_now",
   actor: MemberRow,
   db: SupabaseClient = getSupabaseAdmin(),
+  rawAttemptId?: unknown,
 ): Promise<Extract<RoomStateResponse, { status: "ok" }>> {
   if (actor.role !== "host") {
     throw new RoomStoreError(
@@ -656,12 +775,16 @@ export async function mutateRoomQueueItem(
 
   if (action === "play_now") {
     const chosenTrack = toQueueItem(targetRow).track;
+    const nextAttemptId = sanitizeAttemptId(rawAttemptId) ?? randomUUID();
     await db.from("videok_room_queue").delete().eq("id", targetRow.id);
     const { data: updatedRoom, error: upErr } = await db
       .from("videok_rooms")
       .update({
         current_track: chosenTrack,
         current_playback_state: "ready",
+        current_attempt_id: nextAttemptId,
+        pending_score_attempt_id: null,
+        pending_score_result: null,
         version: room.version + 1,
         updated_at: new Date().toISOString(),
       })
@@ -753,4 +876,111 @@ export async function clearRoomQueue(
     version: room.version + 1,
   };
   return loadRoomSnapshot(refreshed, actor, db);
+}
+
+export async function setRoomActiveMic(
+  room: RoomRow,
+  actor: MemberRow,
+  action: "claim" | "release",
+  db: SupabaseClient = getSupabaseAdmin(),
+): Promise<Extract<RoomStateResponse, { status: "ok" }>> {
+  let nextMemberId: number | null = null;
+  let nextMicName: string | null = null;
+
+  if (action === "claim") {
+    if (actor.role === "guest") {
+      nextMemberId = actor.id;
+      nextMicName = actor.display_name;
+    }
+  } else {
+    if (actor.role !== "host" && room.active_mic_member_id !== actor.id) {
+      throw new RoomStoreError(
+        "forbidden",
+        "Only the host or active mic holder can unlink the mic.",
+      );
+    }
+  }
+
+  const { data, error } = await db
+    .from("videok_rooms")
+    .update({
+      active_mic_member_id: nextMemberId,
+      active_mic_name: nextMicName,
+      version: room.version + 1,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", room.id)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Could not update active microphone.");
+  }
+
+  return loadRoomSnapshot(data as RoomRow, actor, db);
+}
+
+export async function submitRemoteMicScore(
+  room: RoomRow,
+  actor: MemberRow,
+  rawResult: unknown,
+  db: SupabaseClient = getSupabaseAdmin(),
+): Promise<Extract<RoomStateResponse, { status: "ok" }>> {
+  if (room.active_mic_member_id !== actor.id) {
+    throw new RoomStoreError(
+      "forbidden",
+      "Only the linked mic device can submit a score.",
+    );
+  }
+
+  const currentAttemptId = room.current_attempt_id ?? null;
+  const rawAttemptId = sanitizeAttemptId(
+    rawResult && typeof rawResult === "object"
+      ? (rawResult as { attemptId?: unknown }).attemptId
+      : null,
+  );
+
+  if (
+    !room.current_track ||
+    !currentAttemptId ||
+    !rawAttemptId ||
+    rawAttemptId !== currentAttemptId
+  ) {
+    return loadRoomSnapshot(room, actor, db);
+  }
+
+  if (room.pending_score_attempt_id === rawAttemptId) {
+    return loadRoomSnapshot(room, actor, db);
+  }
+
+  const sanitized = sanitizeRemoteScoreResult(
+    rawResult,
+    currentAttemptId,
+    room.current_track.videoId,
+  );
+
+  const updates: Record<string, unknown> = {
+    pending_score_attempt_id: currentAttemptId,
+    pending_score_result: sanitized,
+    version: room.version + 1,
+    updated_at: new Date().toISOString(),
+  };
+
+  if (sanitized.scorable && sanitized.totalScore !== null) {
+    updates.last_score = sanitized.totalScore;
+    updates.last_score_title = room.current_track.title;
+  }
+
+  const { data, error } = await db
+    .from("videok_rooms")
+    .update(updates)
+    .eq("id", room.id)
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || "Could not save score.");
+  }
+
+  return loadRoomSnapshot(data as RoomRow, actor, db);
 }

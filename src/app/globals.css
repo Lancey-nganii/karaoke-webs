@@ -757,6 +757,11 @@ button {
   color: var(--color-text);
 }
 
+.btn-unlink-mic {
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
 .btn-danger {
   min-height: 40px;
   padding: 8px 14px;

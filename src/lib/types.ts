@@ -146,6 +146,11 @@ export interface RoomSummary {
   currentPlaybackState: RoomPlaybackState;
   lastScore: number | null;
   lastScoreTitle: string | null;
+  activeMicMemberId: number | null;
+  activeMicName: string | null;
+  currentAttemptId: string | null;
+  pendingScoreAttemptId: string | null;
+  pendingScoreResult: ScoreResult | null;
   version: number;
   expiresAt: string;
 }

@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ExternalLink, Mic, Play, RefreshCw } from "lucide-react";
+import {
+  ExternalLink,
+  Mic,
+  MicOff,
+  Play,
+  RefreshCw,
+  Smartphone,
+} from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
 import { formatDuration } from "@/lib/duration";
 import type { MicStatus } from "@/lib/scoring/mic-controller";
@@ -117,6 +124,9 @@ interface YouTubeStageProps {
   hasNextInQueue: boolean;
   hasAlternateVersions: boolean;
   searchQuery: string;
+  remoteMicName?: string | null;
+  remoteMicHint?: string;
+  onUnlinkRemoteMic?: () => void;
   stageOverlay?: ReactNode;
   viewportOverlay?: ReactNode;
   onStartWithMic: () => void;
@@ -146,6 +156,9 @@ export function YouTubeStage({
   hasNextInQueue,
   hasAlternateVersions,
   searchQuery,
+  remoteMicName = null,
+  remoteMicHint,
+  onUnlinkRemoteMic,
   stageOverlay,
   viewportOverlay,
   onStartWithMic,
@@ -487,10 +500,12 @@ export function YouTubeStage({
 
   const isPlaying = playbackState === "playing";
   const showYouTubeLayer = Boolean(track && !playerError);
+  const isUsingRemoteMic = Boolean(remoteMicName);
   const needsMicPrompt =
-    micStatus === "denied" ||
-    micStatus === "unavailable" ||
-    micStatus === "disconnected";
+    !isUsingRemoteMic &&
+    (micStatus === "denied" ||
+      micStatus === "unavailable" ||
+      micStatus === "disconnected");
 
   return (
     <section
@@ -511,11 +526,30 @@ export function YouTubeStage({
           </div>
 
           <div className="stage-status-pills">
-            {micStatus === "active" && (
-              <span className="status-pill status-pill--mic">
-                <span className="mic-dot" aria-hidden="true" />
-                <span>Mic On</span>
-              </span>
+            {remoteMicName ? (
+              <>
+                <span className="status-pill status-pill--mic">
+                  <Smartphone size={14} aria-hidden="true" />
+                  <span>Mic: {remoteMicName}</span>
+                </span>
+                {onUnlinkRemoteMic && (
+                  <button
+                    type="button"
+                    className="btn-ghost btn-unlink-mic"
+                    onClick={onUnlinkRemoteMic}
+                  >
+                    <MicOff size={14} aria-hidden="true" />
+                    <span>Unlink Mic</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              micStatus === "active" && (
+                <span className="status-pill status-pill--mic">
+                  <span className="mic-dot" aria-hidden="true" />
+                  <span>Mic On</span>
+                </span>
+              )
             )}
           </div>
         </div>
@@ -535,6 +569,7 @@ export function YouTubeStage({
           !hasChosenMode &&
           !playerError &&
           !viewportOverlay &&
+          !isUsingRemoteMic &&
           (needsMicPrompt || micStatus === "requesting") && (
             <div className="stage-overlay-card">
               <h3 className="stage-overlay-title">{track.title}</h3>
@@ -546,7 +581,8 @@ export function YouTubeStage({
               ) : (
                 <>
                   <p className="stage-overlay-copy stage-overlay-copy--error">
-                    {micMessage ||
+                    {remoteMicHint ||
+                      micMessage ||
                       "Microphone access is required to sing and score."}
                   </p>
                   <div className="btn-row">
@@ -626,6 +662,7 @@ export function YouTubeStage({
           hasChosenMode={hasChosenMode}
           micStatus={micStatus}
           micMessage={micMessage}
+          isUsingRemoteMic={isUsingRemoteMic}
           isPlaying={isPlaying}
           isFullStage={isFullStage}
           isNativeFullscreen={isNativeFullscreen}

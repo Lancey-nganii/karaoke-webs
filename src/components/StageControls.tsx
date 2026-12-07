@@ -18,6 +18,7 @@ interface StageControlsProps {
   hasChosenMode: boolean;
   micStatus: MicStatus;
   micMessage: string | null;
+  isUsingRemoteMic?: boolean;
   isPlaying: boolean;
   isFullStage: boolean;
   isNativeFullscreen: boolean;
@@ -34,6 +35,7 @@ export function StageControls({
   hasChosenMode,
   micStatus,
   micMessage,
+  isUsingRemoteMic = false,
   isPlaying,
   isFullStage,
   isNativeFullscreen,
@@ -45,9 +47,10 @@ export function StageControls({
   onNextInQueue,
 }: StageControlsProps) {
   const needsMicAttention =
-    micStatus === "denied" ||
-    micStatus === "unavailable" ||
-    micStatus === "disconnected";
+    !isUsingRemoteMic &&
+    (micStatus === "denied" ||
+      micStatus === "unavailable" ||
+      micStatus === "disconnected");
 
   return (
     <div className="stage-controls-wrap">
@@ -150,11 +153,14 @@ export function StageControls({
         </div>
       </div>
 
-      {hasChosenMode && micMessage && micStatus !== "active" && (
-        <div className="notice-bar" role="status">
-          <span>{micMessage}</span>
-        </div>
-      )}
+      {hasChosenMode &&
+        !isUsingRemoteMic &&
+        micMessage &&
+        micStatus !== "active" && (
+          <div className="notice-bar" role="status">
+            <span>{micMessage}</span>
+          </div>
+        )}
     </div>
   );
 }

@@ -26,9 +26,9 @@ export async function PATCH(
     );
   }
 
-  let body: { action?: unknown } = {};
+  let body: { action?: unknown; attemptId?: unknown } = {};
   try {
-    body = (await request.json()) as { action?: unknown };
+    body = (await request.json()) as { action?: unknown; attemptId?: unknown };
   } catch {
     body = {};
   }
@@ -51,6 +51,8 @@ export async function PATCH(
       itemId,
       action,
       gate.member,
+      undefined,
+      body.attemptId,
     );
     return NextResponse.json(snapshot, {
       status: 200,

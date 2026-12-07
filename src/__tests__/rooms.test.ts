@@ -23,6 +23,11 @@ const mockRoomRow = {
   current_playback_state: "idle" as const,
   last_score: null,
   last_score_title: null,
+  active_mic_member_id: null,
+  active_mic_name: null,
+  current_attempt_id: null,
+  pending_score_attempt_id: null,
+  pending_score_result: null,
   version: 2,
   created_at: "2026-12-07T00:00:00.000Z",
   updated_at: "2026-12-07T00:00:00.000Z",
@@ -64,6 +69,8 @@ const mockStore = {
   mutateRoomQueueItem: vi.fn(),
   removeRoomQueueItem: vi.fn(),
   clearRoomQueue: vi.fn(),
+  setRoomActiveMic: vi.fn(),
+  submitRemoteMicScore: vi.fn(),
 };
 
 vi.mock("@/lib/supabase-server", () => ({
@@ -97,6 +104,10 @@ vi.mock("@/lib/room-store", async (importOriginal) => {
       mockStore.removeRoomQueueItem(...(args as [])),
     clearRoomQueue: (...args: unknown[]) =>
       mockStore.clearRoomQueue(...(args as [])),
+    setRoomActiveMic: (...args: unknown[]) =>
+      mockStore.setRoomActiveMic(...(args as [])),
+    submitRemoteMicScore: (...args: unknown[]) =>
+      mockStore.submitRemoteMicScore(...(args as [])),
   };
 });
 
@@ -114,6 +125,7 @@ vi.mock("@/lib/youtube-api", () => ({
 
 import { GET as roomGet, PATCH as roomPatch } from "@/app/api/rooms/[code]/route";
 import { POST as joinPost } from "@/app/api/rooms/[code]/join/route";
+import { POST as micPost, PUT as micPut } from "@/app/api/rooms/[code]/mic/route";
 import { POST as queuePost } from "@/app/api/rooms/[code]/queue/route";
 import { DELETE as queueItemDelete } from "@/app/api/rooms/[code]/queue/[itemId]/route";
 
@@ -209,6 +221,11 @@ describe("Private room API authorization", () => {
         currentPlaybackState: "idle" as const,
         lastScore: null,
         lastScoreTitle: null,
+        activeMicMemberId: null,
+        activeMicName: null,
+        currentAttemptId: null,
+        pendingScoreAttemptId: null,
+        pendingScoreResult: null,
         version: 3,
         expiresAt: mockRoomRow.expires_at,
       } satisfies RoomSummary,
@@ -329,5 +346,203 @@ describe("Private room API authorization", () => {
     expect(res.status).toBe(422);
     expect(data.allowed).toBe(false);
     expect(mockStore.addTrackToRoomQueue).not.toHaveBeenCalled();
+  });
+
+  it("lets a guest claim/unlink the room mic and lets host unlink back to host device", async () => {
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: guestMember,
+    });
+    const claimedSnapshot = {
+      status: "ok" as const,
+      room: {
+        code: "ABCD2345",
+        name: "Living Room",
+        isLocked: false,
+        currentTrack: null,
+        currentPlaybackState: "idle" as const,
+        lastScore: null,
+        lastScoreTitle: null,
+        activeMicMemberId: 20,
+        activeMicName: "Alex",
+        currentAttemptId: null,
+        pendingScoreAttemptId: null,
+        pendingScoreResult: null,
+        version: 4,
+        expiresAt: mockRoomRow.expires_at,
+      } satisfies RoomSummary,
+      me: {
+        id: 20,
+        displayName: "Alex",
+        role: "guest" as const,
+        joinedAt: guestMember.joined_at,
+      },
+      members: [],
+      queue: [],
+    };
+    mockStore.setRoomActiveMic.mockResolvedValueOnce(claimedSnapshot);
+
+    const claimRes = await micPost(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({ action: "claim" }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(claimRes.status).toBe(200);
+    expect((await claimRes.json()).room.activeMicMemberId).toBe(20);
+    expect(mockStore.setRoomActiveMic).toHaveBeenCalledWith(
+      mockRoomRow,
+      guestMember,
+      "claim",
+    );
+
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: hostMember,
+    });
+    const releasedSnapshot = {
+      ...claimedSnapshot,
+      room: {
+        ...claimedSnapshot.room,
+        activeMicMemberId: null,
+        activeMicName: null,
+        version: 5,
+      },
+      me: {
+        id: 10,
+        displayName: "Host",
+        role: "host" as const,
+        joinedAt: hostMember.joined_at,
+      },
+    };
+    mockStore.setRoomActiveMic.mockResolvedValueOnce(releasedSnapshot);
+
+    const releaseRes = await micPost(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=host_tok`,
+        },
+        body: JSON.stringify({ action: "release" }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(releaseRes.status).toBe(200);
+    expect((await releaseRes.json()).room.activeMicMemberId).toBeNull();
+
+    const badRes = await micPost(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=host_tok`,
+        },
+        body: JSON.stringify({ action: "invalid" }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(badRes.status).toBe(400);
+  });
+
+  it("validates and authorizes remote phone score submission", async () => {
+    const { RoomStoreError } = await import("@/lib/room-store");
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: guestMember,
+    });
+
+    const badPayloadRes = await micPut(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(badPayloadRes.status).toBe(400);
+
+    mockStore.submitRemoteMicScore.mockRejectedValueOnce(
+      new RoomStoreError("forbidden", "Only the linked mic device can submit a score."),
+    );
+    const forbiddenRes = await micPut(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({
+          result: { attemptId: "att_1", videoId: "dQw4w9WgXcQ", scorable: true, totalScore: 88 },
+        }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(forbiddenRes.status).toBe(403);
+
+    mockStore.submitRemoteMicScore.mockResolvedValueOnce({
+      status: "ok",
+      room: {
+        code: "ABCD2345",
+        name: "Living Room",
+        isLocked: false,
+        currentTrack: null,
+        currentPlaybackState: "ended",
+        lastScore: 88,
+        lastScoreTitle: "Sample",
+        activeMicMemberId: 20,
+        activeMicName: "Alex",
+        currentAttemptId: "att_1",
+        pendingScoreAttemptId: "att_1",
+        pendingScoreResult: {
+          attemptId: "att_1",
+          videoId: "dQw4w9WgXcQ",
+          scorable: true,
+          totalScore: 88,
+          steadinessScore: 90,
+          clarityScore: 85,
+          voicedDurationSec: 40,
+          phraseCount: 8,
+          segmentCount: 12,
+          clippedRatio: 0,
+          message: "Completed take",
+          explanation: "",
+        },
+        version: 6,
+        expiresAt: mockRoomRow.expires_at,
+      },
+      me: {
+        id: 20,
+        displayName: "Alex",
+        role: "guest",
+        joinedAt: guestMember.joined_at,
+      },
+      members: [],
+      queue: [],
+    });
+
+    const okRes = await micPut(
+      new Request("http://localhost/api/rooms/ABCD2345/mic", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=guest_tok`,
+        },
+        body: JSON.stringify({
+          result: { attemptId: "att_1", videoId: "dQw4w9WgXcQ", scorable: true, totalScore: 88 },
+        }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(okRes.status).toBe(200);
+    expect((await okRes.json()).room.pendingScoreResult.totalScore).toBe(88);
   });
 });

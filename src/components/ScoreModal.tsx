@@ -51,6 +51,8 @@ function getUnscorableLabel(reason?: ScoreResult["reason"]): string {
       return "Mic was too loud";
     case "excessive_noise":
       return "Too much background noise";
+    case "mic_unavailable":
+      return "Phone mic unavailable";
     default:
       return "No singing heard";
   }

@@ -124,9 +124,11 @@ export async function PATCH(
     rotateInvite?: boolean;
     name?: unknown;
     currentTrack?: KaraokeTrack | null;
+    currentAttemptId?: string | null;
     currentPlaybackState?: RoomPlaybackState;
     lastScore?: number | null;
     lastScoreTitle?: string | null;
+    clearActiveMic?: boolean;
   } = {};
 
   try {

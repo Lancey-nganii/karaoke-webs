@@ -9,9 +9,11 @@ interface RoomSettingsModalProps {
   inviteUrl: string;
   isLocked: boolean;
   members: RoomMember[];
+  activeMicMemberId?: number | null;
   busy: boolean;
   onToggleLock: () => void;
   onRotateLink: () => void;
+  onUnlinkMic?: () => void;
   onRemoveMember: (memberId: number) => void;
   onEndRoom: () => void;
   onClose: () => void;
@@ -22,9 +24,11 @@ export function RoomSettingsModal({
   inviteUrl,
   isLocked,
   members,
+  activeMicMemberId = null,
   busy,
   onToggleLock,
   onRotateLink,
+  onUnlinkMic,
   onRemoveMember,
   onEndRoom,
   onClose,
@@ -165,17 +169,37 @@ export function RoomSettingsModal({
                   <span className="member-role">
                     {m.role === "host" ? "Host" : "Guest"}
                   </span>
+                  {m.id === activeMicMemberId && (
+                    <span
+                      className="status-pill status-pill--mic"
+                      style={{ marginLeft: 8 }}
+                    >
+                      Mic
+                    </span>
+                  )}
                 </span>
                 {m.role === "guest" && (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={busy}
-                    onClick={() => onRemoveMember(m.id)}
-                  >
-                    <UserMinus size={14} aria-hidden="true" />
-                    <span>Remove</span>
-                  </button>
+                  <div className="btn-row">
+                    {m.id === activeMicMemberId && onUnlinkMic && (
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={busy}
+                        onClick={onUnlinkMic}
+                      >
+                        <span>Unlink Mic</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      disabled={busy}
+                      onClick={() => onRemoveMember(m.id)}
+                    >
+                      <UserMinus size={14} aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
                 )}
               </li>
             ))}
