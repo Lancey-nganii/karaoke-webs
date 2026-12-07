@@ -3,6 +3,7 @@ import {
   buildYouTubeKaraokeQuery,
   evaluateKaraokeCandidate,
   filterAndRankKaraokeResults,
+  parseTrackDisplay,
   type RawYouTubeVideo,
 } from "@/lib/karaoke-filter";
 
@@ -232,5 +233,48 @@ describe("filterAndRankKaraokeResults", () => {
     );
     expect(failClosed.tracks).toEqual([]);
     expect(failClosed.filteredOutCount).toBe(1);
+  });
+});
+
+describe("parseTrackDisplay", () => {
+  it("treats hyphenated titles as Title - Artist by default", () => {
+    expect(
+      parseTrackDisplay("Pwede Ba - Al James (Karaoke)", "CoversPH"),
+    ).toEqual({
+      parsedTitle: "Pwede Ba",
+      parsedArtist: "Al James",
+    });
+  });
+
+  it("keeps Artist - Title ordering for known artist-first karaoke channels", () => {
+    expect(
+      parseTrackDisplay("Ed Sheeran - Perfect (Karaoke Version)", "Sing King"),
+    ).toEqual({
+      parsedTitle: "Perfect",
+      parsedArtist: "Ed Sheeran",
+    });
+
+    expect(
+      parseTrackDisplay("Adele - Easy On Me (Karaoke)", "KaraFun Karaoke"),
+    ).toEqual({
+      parsedTitle: "Easy On Me",
+      parsedArtist: "Adele",
+    });
+  });
+
+  it("strips trailing karaoke/off-vocal suffixes and falls back to channelTitle", () => {
+    expect(
+      parseTrackDisplay("Harana - Off Vocal", "Pinoy Karaoke Hub"),
+    ).toEqual({
+      parsedTitle: "Harana",
+      parsedArtist: "Pinoy Karaoke Hub",
+    });
+
+    expect(
+      parseTrackDisplay("Sundo (Instrumental with Lyrics)", "CoversPH"),
+    ).toEqual({
+      parsedTitle: "Sundo",
+      parsedArtist: "CoversPH",
+    });
   });
 });

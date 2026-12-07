@@ -210,6 +210,13 @@ function isRegionBlocked(
   return false;
 }
 
+const ARTIST_FIRST_CHANNELS = [
+  "sing king",
+  "karafun",
+  "karaoke version",
+  "stingray karaoke",
+];
+
 export function parseTrackDisplay(
   rawTitle: string,
   channelTitle: string,
@@ -223,7 +230,10 @@ export function parseTrackDisplay(
       /\s*\|\s*(?:karaoke|videoke|minus\s*one|karaoke\s+version).*$/i,
       "",
     )
-    .replace(/\s*-\s*(?:karaoke(?:\s+version)?|videoke|minus\s*one)$/i, "")
+    .replace(
+      /\s*[-–—]\s*(?:karaoke(?:\s+version)?|videoke|minus\s*one|minus\s*1|off\s*vocal|instrumental(?:\s+with\s+lyrics)?|sing[- ]along(?:\s+version)?)$/i,
+      "",
+    )
     .replace(/\s+/g, " ")
     .trim();
 
@@ -236,11 +246,13 @@ export function parseTrackDisplay(
     const left = sepMatch[1].trim();
     const right = sepMatch[2].trim();
     if (left && right) {
-      // If right side ends with "(Karaoke)" etc., keep left as title/artist sensibly.
-      return {
-        parsedTitle: right,
-        parsedArtist: left,
-      };
+      const normChannel = normalizeText(channelTitle || "");
+      const isArtistFirst = ARTIST_FIRST_CHANNELS.some((name) =>
+        normChannel.includes(name),
+      );
+      return isArtistFirst
+        ? { parsedTitle: right, parsedArtist: left }
+        : { parsedTitle: left, parsedArtist: right };
     }
   }
 
