@@ -17,7 +17,9 @@ import type { KaraokeTrack } from "@/lib/types";
 import { StageControls } from "./StageControls";
 
 interface YTPlayerInstance {
-  loadVideoById: (videoId: string) => void;
+  loadVideoById: (
+    videoId: string | { videoId: string; startSeconds?: number },
+  ) => void;
   cueVideoById: (videoId: string) => void;
   playVideo: () => void;
   pauseVideo: () => void;
@@ -112,6 +114,24 @@ function mapYtState(code: number): PlayerPlaybackState {
   }
 }
 
+function formatYouTubeErrorMessage(code: number): string {
+  switch (code) {
+    case 5:
+      return "This browser couldn't decode the karaoke video (Code 5). Try retrying, another version, or turning off browser ad-block/hardware acceleration.";
+    case 101:
+    case 150:
+      return `The video owner blocked embedded playback for this upload (Code ${code}). Try another version or open it on YouTube.`;
+    case 153:
+      return "The browser blocked YouTube's embed referrer check (Code 153). Allow third-party cookies in your TV browser or try another browser.";
+    case 100:
+      return "This video is unavailable or was removed (Code 100). Try another version.";
+    case 2:
+      return "Invalid video request (Code 2). Try another version.";
+    default:
+      return `This karaoke video couldn't play here (Code ${code}). Try another version or open it on YouTube.`;
+  }
+}
+
 interface YouTubeStageProps {
   track: KaraokeTrack | null;
   attemptId: string;
@@ -141,6 +161,7 @@ interface YouTubeStageProps {
   ) => void;
   onVideoEnded: (attemptId: string) => void;
   onPlayerBroken: () => void;
+  onRetryPlayback?: () => void;
   registerTogglePlayPause: (fn: () => void) => void;
 }
 
@@ -168,6 +189,7 @@ export function YouTubeStage({
   onPlaybackTick,
   onVideoEnded,
   onPlayerBroken,
+  onRetryPlayback,
   registerTogglePlayPause,
 }: YouTubeStageProps) {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -182,11 +204,20 @@ export function YouTubeStage({
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState(false);
+  const [playerResetNonce, setPlayerResetNonce] = useState(0);
 
   const videoId = track?.videoId ?? null;
+  const videoIdRef = useRef<string | null>(videoId);
+  videoIdRef.current = videoId;
+  const hasChosenModeRef = useRef(hasChosenMode);
+  hasChosenModeRef.current = hasChosenMode;
   const attemptRef = useRef(attemptId);
   attemptRef.current = attemptId;
   const startedAttemptRef = useRef<string | null>(null);
+  const lastKnownTimeRef = useRef(0);
+  const errorRetryCountRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const pendingStartSecRef = useRef<number | null>(null);
   const trackRef = useRef(track);
   trackRef.current = track;
   const volumeRef = useRef(volume);
@@ -199,6 +230,13 @@ export function YouTubeStage({
   callbacksRef.current = { onPlaybackTick, onVideoEnded, onPlayerBroken };
 
   useEffect(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    errorRetryCountRef.current = 0;
+    lastKnownTimeRef.current = 0;
+    pendingStartSecRef.current = null;
     setPlayerError(null);
     setAutoplayBlocked(false);
     setCurrentTimeSec(0);
@@ -233,28 +271,33 @@ export function YouTubeStage({
           ytHostRef.current.innerHTML = "";
           ytHostRef.current.appendChild(mountNode);
 
+          const playerVars: Record<string, string | number> = {
+            autoplay: hasChosenModeRef.current ? 1 : 0,
+            playsinline: 1,
+            rel: 0,
+            iv_load_policy: 3,
+            enablejsapi: 1,
+            origin: window.location.origin,
+          };
+          const resumeStart = pendingStartSecRef.current;
+          pendingStartSecRef.current = null;
+          if (resumeStart && resumeStart > 0) {
+            playerVars.start = Math.floor(resumeStart);
+          }
+
           mountedVideoIdRef.current = targetVideoId;
           playerRef.current = new YT.Player(mountNode, {
             videoId: targetVideoId,
             width: "100%",
             height: "100%",
-            playerVars: {
-              autoplay: 0,
-              playsinline: 1,
-              rel: 0,
-              modestbranding: 1,
-              iv_load_policy: 3,
-              origin: window.location.origin,
-            },
+            playerVars,
             events: {
               onReady: ({ target }) => {
                 try {
                   const iframe = target.getIframe();
-                  iframe.referrerPolicy = "strict-origin-when-cross-origin";
-                  iframe.setAttribute(
-                    "allow",
-                    "autoplay; encrypted-media; fullscreen; picture-in-picture",
-                  );
+                  if (!iframe.referrerPolicy) {
+                    iframe.referrerPolicy = "strict-origin-when-cross-origin";
+                  }
                   target.setVolume(volumeRef.current);
                 } catch {
                   // Ignore iframe attribute issues.
@@ -265,6 +308,10 @@ export function YouTubeStage({
                 const state = mapYtState(data);
                 setPlaybackState(state);
                 if (state === "playing") {
+                  if (retryTimerRef.current !== null) {
+                    window.clearTimeout(retryTimerRef.current);
+                    retryTimerRef.current = null;
+                  }
                   setAutoplayBlocked(false);
                   setPlayerError(null);
                 }
@@ -275,6 +322,9 @@ export function YouTubeStage({
                     t = target.getCurrentTime() || 0;
                   } catch {
                     t = 0;
+                  }
+                  if (t > 0) {
+                    lastKnownTimeRef.current = t;
                   }
                   setCurrentTimeSec(t);
                   callbacksRef.current.onPlaybackTick(
@@ -288,20 +338,68 @@ export function YouTubeStage({
                   }
                 }
               },
-              onError: () => {
-                setPlayerError(
-                  "This karaoke video couldn't play here. Try another version or open it on YouTube.",
-                );
+              onError: ({ data }) => {
+                if (retryTimerRef.current !== null) {
+                  window.clearTimeout(retryTimerRef.current);
+                  retryTimerRef.current = null;
+                }
+                if (
+                  data === 5 &&
+                  errorRetryCountRef.current < 2 &&
+                  videoIdRef.current
+                ) {
+                  errorRetryCountRef.current += 1;
+                  const attemptRetry = errorRetryCountRef.current;
+                  const resumeSec = Math.max(
+                    0,
+                    Math.floor(lastKnownTimeRef.current),
+                  );
+                  const retryVideoId = videoIdRef.current;
+                  if (attemptRetry === 1) {
+                    retryTimerRef.current = window.setTimeout(() => {
+                      retryTimerRef.current = null;
+                      try {
+                        playerRef.current?.loadVideoById({
+                          videoId: retryVideoId,
+                          startSeconds: resumeSec,
+                        });
+                      } catch {
+                        // Ignore transient reload failure.
+                      }
+                    }, 500);
+                  } else {
+                    retryTimerRef.current = window.setTimeout(() => {
+                      retryTimerRef.current = null;
+                      if (playerRef.current) {
+                        try {
+                          playerRef.current.destroy();
+                        } catch {
+                          // Ignore destroy errors.
+                        }
+                        playerRef.current = null;
+                      }
+                      mountedVideoIdRef.current = null;
+                      startedAttemptRef.current = null;
+                      setPlayerReady(false);
+                      pendingStartSecRef.current = resumeSec;
+                      setPlayerResetNonce((n) => n + 1);
+                    }, 700);
+                  }
+                  return;
+                }
+                setPlayerError(formatYouTubeErrorMessage(data));
                 callbacksRef.current.onPlayerBroken();
               },
             },
           });
         } else if (mountedVideoIdRef.current !== targetVideoId) {
-          mountedVideoIdRef.current = targetVideoId;
-          try {
-            playerRef.current.cueVideoById(targetVideoId);
-          } catch {
-            // Ignore cue errors before ready.
+          if (!hasChosenModeRef.current) {
+            mountedVideoIdRef.current = targetVideoId;
+            try {
+              playerRef.current.cueVideoById(targetVideoId);
+            } catch {
+              // Ignore cue errors before ready.
+            }
           }
         }
       })
@@ -317,7 +415,7 @@ export function YouTubeStage({
     return () => {
       cancelled = true;
     };
-  }, [videoId]);
+  }, [videoId, playerResetNonce]);
 
   useEffect(() => {
     if (playerRef.current) {
@@ -342,8 +440,12 @@ export function YouTubeStage({
     }
     startedAttemptRef.current = attemptId;
     try {
-      mountedVideoIdRef.current = videoId;
-      player.loadVideoById(videoId);
+      if (mountedVideoIdRef.current === videoId) {
+        player.playVideo();
+      } else {
+        mountedVideoIdRef.current = videoId;
+        player.loadVideoById(videoId);
+      }
     } catch {
       setAutoplayBlocked(true);
     }
@@ -360,7 +462,7 @@ export function YouTubeStage({
     }, 3500);
 
     return () => window.clearTimeout(checkTimer);
-  }, [videoId, attemptId, hasChosenMode, playerReady]);
+  }, [videoId, attemptId, hasChosenMode, playerReady, playerResetNonce]);
 
   useEffect(() => {
     if (!videoId || playbackState !== "playing") {
@@ -373,6 +475,9 @@ export function YouTubeStage({
       }
       try {
         const t = player.getCurrentTime() || 0;
+        if (t > 0) {
+          lastKnownTimeRef.current = t;
+        }
         setCurrentTimeSec(t);
         callbacksRef.current.onPlaybackTick(
           attemptRef.current,
@@ -389,6 +494,10 @@ export function YouTubeStage({
 
   useEffect(() => {
     return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -445,6 +554,30 @@ export function YouTubeStage({
     } catch {
       // Ignore play error.
     }
+  };
+
+  const handleRetryPlayback = () => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    errorRetryCountRef.current = 0;
+    pendingStartSecRef.current = null;
+    setPlayerError(null);
+    setAutoplayBlocked(false);
+    if (playerRef.current) {
+      try {
+        playerRef.current.destroy();
+      } catch {
+        // Ignore destroy errors.
+      }
+      playerRef.current = null;
+    }
+    mountedVideoIdRef.current = null;
+    startedAttemptRef.current = null;
+    setPlayerReady(false);
+    setPlayerResetNonce((n) => n + 1);
+    onRetryPlayback?.();
   };
 
   useEffect(() => {
@@ -619,10 +752,18 @@ export function YouTubeStage({
             <h3 className="stage-overlay-title">Video couldn&apos;t play</h3>
             <p className="stage-overlay-copy">{playerError}</p>
             <div className="btn-row">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleRetryPlayback}
+              >
+                <Play size={15} aria-hidden="true" />
+                <span>Retry</span>
+              </button>
               {hasAlternateVersions && (
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-secondary"
                   onClick={onTryAnotherVersion}
                 >
                   <RefreshCw size={15} aria-hidden="true" />

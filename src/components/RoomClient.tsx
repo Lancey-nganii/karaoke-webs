@@ -1838,6 +1838,11 @@ export function RoomClient({
               stopMic();
               scorerRef.current = null;
             }}
+            onRetryPlayback={() => {
+              if (currentTrack) {
+                void startHostTrackLocally(currentTrack);
+              }
+            }}
             registerTogglePlayPause={(fn) => {
               togglePlayPauseRef.current = fn;
             }}

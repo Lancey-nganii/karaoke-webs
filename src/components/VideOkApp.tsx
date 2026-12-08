@@ -697,6 +697,11 @@ export function VideOkApp({ initialCatalog }: VideOkAppProps) {
           onPlaybackTick={handlePlaybackTick}
           onVideoEnded={finalizeCurrentTake}
           onPlayerBroken={handlePlayerBroken}
+          onRetryPlayback={() => {
+            if (activeTrack) {
+              void startFreshAttempt(activeTrack);
+            }
+          }}
           registerTogglePlayPause={(fn) => {
             togglePlayPauseRef.current = fn;
           }}
