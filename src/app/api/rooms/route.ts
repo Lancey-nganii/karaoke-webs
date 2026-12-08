@@ -44,9 +44,13 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  let body: { roomName?: unknown; hostName?: unknown } = {};
+  let body: { roomName?: unknown; hostName?: unknown; micMode?: unknown } = {};
   try {
-    body = (await request.json()) as { roomName?: unknown; hostName?: unknown };
+    body = (await request.json()) as {
+      roomName?: unknown;
+      hostName?: unknown;
+      micMode?: unknown;
+    };
   } catch {
     body = {};
   }

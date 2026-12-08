@@ -8,6 +8,7 @@ import {
   Play,
   RefreshCw,
   Smartphone,
+  User,
 } from "lucide-react";
 import { buildExternalYouTubeSearchUrl } from "@/lib/brand";
 import { formatDuration } from "@/lib/duration";
@@ -145,6 +146,7 @@ interface YouTubeStageProps {
   hasAlternateVersions: boolean;
   searchQuery: string;
   remoteMicName?: string | null;
+  pickedByName?: string | null;
   remoteMicHint?: string;
   onUnlinkRemoteMic?: () => void;
   stageOverlay?: ReactNode;
@@ -178,6 +180,7 @@ export function YouTubeStage({
   hasAlternateVersions,
   searchQuery,
   remoteMicName = null,
+  pickedByName = null,
   remoteMicHint,
   onUnlinkRemoteMic,
   stageOverlay,
@@ -659,6 +662,12 @@ export function YouTubeStage({
           </div>
 
           <div className="stage-status-pills">
+            {pickedByName && (
+              <span className="status-pill status-pill--picker">
+                <User size={14} aria-hidden="true" />
+                <span>Picked by {pickedByName}</span>
+              </span>
+            )}
             {remoteMicName ? (
               <>
                 <span className="status-pill status-pill--mic">

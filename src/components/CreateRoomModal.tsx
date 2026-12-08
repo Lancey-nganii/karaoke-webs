@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Users, X } from "lucide-react";
+import type { RoomMicMode } from "@/lib/types";
 
 interface CreateRoomModalProps {
   onClose: () => void;
@@ -12,6 +13,7 @@ export function CreateRoomModal({ onClose, onCreated }: CreateRoomModalProps) {
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [roomName, setRoomName] = useState("");
   const [hostName, setHostName] = useState("");
+  const [micMode, setMicMode] = useState<RoomMicMode>("automatic");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,6 +45,7 @@ export function CreateRoomModal({ onClose, onCreated }: CreateRoomModalProps) {
         body: JSON.stringify({
           roomName: roomName.trim() || "Karaoke Room",
           hostName: hostName.trim() || "Host",
+          micMode,
         }),
       });
       const data = (await res.json()) as {
@@ -119,6 +122,39 @@ export function CreateRoomModal({ onClose, onCreated }: CreateRoomModalProps) {
               placeholder="Host"
             />
           </label>
+
+          <div className="field-label">
+            <span>Mic config</span>
+            <div
+              className="mic-mode-grid"
+              role="radiogroup"
+              aria-label="Mic config"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={micMode === "automatic"}
+                className={`mic-mode-option ${micMode === "automatic" ? "mic-mode-option--active" : ""}`}
+                onClick={() => setMicMode("automatic")}
+              >
+                Automatic
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={micMode === "manual"}
+                className={`mic-mode-option ${micMode === "manual" ? "mic-mode-option--active" : ""}`}
+                onClick={() => setMicMode("manual")}
+              >
+                Manual
+              </button>
+            </div>
+            <span className="dialog-subcopy">
+              {micMode === "automatic"
+                ? "Automatically passes the mic to whoever queued the next song."
+                : "Host or guests manually tap Use as Mic whenever they want."}
+            </span>
+          </div>
 
           {error && (
             <div className="notice-bar notice-bar--error" role="alert">

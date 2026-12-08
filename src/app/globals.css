@@ -1761,6 +1761,55 @@ button {
   }
 }
 
+.mic-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mic-mode-option {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-input);
+  background-color: var(--color-ground);
+  color: var(--color-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.mic-mode-option:hover:not(:disabled) {
+  border-color: var(--color-border-stage);
+  color: var(--color-text);
+}
+
+.mic-mode-option--active {
+  background-color: var(--color-accent-surface);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.status-pill--picker {
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+
+.countdown-caption {
+  margin-top: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

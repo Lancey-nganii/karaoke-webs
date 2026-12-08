@@ -89,7 +89,7 @@ export function QueueRail({
                     </div>
                     <div className="queue-item-sub">
                       {item.track.artist} · {formatDuration(item.track.durationSec)}
-                      {item.addedByName ? ` · ${item.addedByName}` : ""}
+                      {item.addedByName ? ` · Picked by ${item.addedByName}` : ""}
                     </div>
                   </div>
                   <span className="queue-wait tabular">{waitLabel}</span>

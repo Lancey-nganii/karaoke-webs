@@ -5,9 +5,13 @@ import { playCountdownTick } from "@/lib/scoring/celebration-sound";
 
 interface UpNextCountdownProps {
   secondsLeft: number;
+  pickedByName?: string | null;
 }
 
-export function UpNextCountdown({ secondsLeft }: UpNextCountdownProps) {
+export function UpNextCountdown({
+  secondsLeft,
+  pickedByName = null,
+}: UpNextCountdownProps) {
   useEffect(() => {
     playCountdownTick(secondsLeft);
   }, [secondsLeft]);
@@ -32,6 +36,9 @@ export function UpNextCountdown({ secondsLeft }: UpNextCountdownProps) {
           {secondsLeft}
         </span>
       </div>
+      {pickedByName && (
+        <p className="countdown-caption">Picked by {pickedByName}</p>
+      )}
     </div>
   );
 }

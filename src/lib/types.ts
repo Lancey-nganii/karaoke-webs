@@ -115,6 +115,8 @@ export interface ScoreResult {
 
 export type RoomRole = "host" | "guest";
 
+export type RoomMicMode = "automatic" | "manual";
+
 export type RoomPlaybackState =
   | "idle"
   | "ready"
@@ -142,7 +144,10 @@ export interface RoomSummary {
   code: string;
   name: string;
   isLocked: boolean;
+  micMode: RoomMicMode;
   currentTrack: KaraokeTrack | null;
+  currentTrackAddedByMemberId: number | null;
+  currentTrackAddedByName: string | null;
   currentPlaybackState: RoomPlaybackState;
   lastScore: number | null;
   lastScoreTitle: string | null;

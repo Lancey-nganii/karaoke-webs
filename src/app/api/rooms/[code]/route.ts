@@ -21,7 +21,7 @@ import {
   updateRoomHost,
 } from "@/lib/room-store";
 import { isRoomsConfigured } from "@/lib/supabase-server";
-import type { KaraokeTrack, RoomPlaybackState } from "@/lib/types";
+import type { KaraokeTrack, RoomMicMode, RoomPlaybackState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -124,6 +124,7 @@ export async function PATCH(
     isLocked?: boolean;
     rotateInvite?: boolean;
     name?: unknown;
+    micMode?: RoomMicMode;
     currentTrack?: KaraokeTrack | null;
     currentAttemptId?: string | null;
     currentPlaybackState?: RoomPlaybackState;

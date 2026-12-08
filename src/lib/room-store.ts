@@ -16,6 +16,7 @@ import { getSupabaseAdmin } from "./supabase-server";
 import type {
   KaraokeTrack,
   RoomMember,
+  RoomMicMode,
   RoomPlaybackState,
   RoomQueueItem,
   RoomStateResponse,
@@ -23,6 +24,13 @@ import type {
   ScoreResult,
   UnscorableReason,
 } from "./types";
+
+function sanitizeMicMode(
+  raw: unknown,
+  fallback: RoomMicMode = "manual",
+): RoomMicMode {
+  return raw === "automatic" || raw === "manual" ? raw : fallback;
+}
 
 const MAX_ACTIVE_MEMBERS = 30;
 const MAX_QUEUE_ITEMS = 50;
@@ -107,7 +115,10 @@ export interface RoomRow {
   name: string;
   invite_token: string;
   is_locked: boolean;
+  mic_mode?: RoomMicMode;
   current_track: KaraokeTrack | null;
+  current_track_added_by_member_id?: number | null;
+  current_track_added_by_name?: string | null;
   current_playback_state: RoomPlaybackState;
   last_score: number | null;
   last_score_title: string | null;
@@ -180,7 +191,10 @@ function toRoomSummary(row: RoomRow): RoomSummary {
     code: row.code,
     name: row.name,
     isLocked: row.is_locked,
+    micMode: sanitizeMicMode(row.mic_mode),
     currentTrack: row.current_track,
+    currentTrackAddedByMemberId: row.current_track_added_by_member_id ?? null,
+    currentTrackAddedByName: row.current_track_added_by_name ?? null,
     currentPlaybackState: row.current_playback_state,
     lastScore: row.last_score,
     lastScoreTitle: row.last_score_title,
@@ -261,7 +275,7 @@ async function bumpRoomVersion(
 }
 
 export async function createRoom(
-  input: { roomName?: unknown; hostName?: unknown },
+  input: { roomName?: unknown; hostName?: unknown; micMode?: unknown },
   db: SupabaseClient = getSupabaseAdmin(),
 ): Promise<{
   room: RoomRow;
@@ -271,6 +285,7 @@ export async function createRoom(
 }> {
   const name = sanitizeRoomName(input.roomName);
   const hostDisplayName = sanitizeDisplayName(input.hostName, "Host");
+  const micMode = sanitizeMicMode(input.micMode);
   const inviteToken = generateInviteToken();
   const rawMemberToken = generateMemberToken();
   const tokenHash = hashToken(rawMemberToken);
@@ -284,6 +299,7 @@ export async function createRoom(
         code,
         name,
         invite_token: inviteToken,
+        mic_mode: micMode,
       })
       .select("*")
       .single();
@@ -510,6 +526,7 @@ export async function updateRoomHost(
     isLocked?: boolean;
     rotateInvite?: boolean;
     name?: unknown;
+    micMode?: RoomMicMode;
     currentTrack?: KaraokeTrack | null;
     currentAttemptId?: string | null;
     currentPlaybackState?: RoomPlaybackState;
@@ -526,6 +543,11 @@ export async function updateRoomHost(
     );
   }
 
+  const effectiveMicMode =
+    patch.micMode === "automatic" || patch.micMode === "manual"
+      ? patch.micMode
+      : sanitizeMicMode(room.mic_mode);
+
   const updates: Record<string, unknown> = {
     version: room.version + 1,
     updated_at: new Date().toISOString(),
@@ -540,12 +562,24 @@ export async function updateRoomHost(
   if (patch.name !== undefined) {
     updates.name = sanitizeRoomName(patch.name);
   }
+  if (patch.micMode === "automatic" || patch.micMode === "manual") {
+    updates.mic_mode = patch.micMode;
+  }
   if (patch.currentTrack !== undefined) {
     updates.current_track = patch.currentTrack;
     if (patch.currentTrack === null) {
       updates.current_attempt_id = null;
       updates.pending_score_attempt_id = null;
       updates.pending_score_result = null;
+      updates.current_track_added_by_member_id = null;
+      updates.current_track_added_by_name = null;
+    } else {
+      updates.current_track_added_by_member_id = me.id;
+      updates.current_track_added_by_name = me.display_name;
+      if (effectiveMicMode === "automatic") {
+        updates.active_mic_member_id = null;
+        updates.active_mic_name = null;
+      }
     }
   }
   if (patch.currentAttemptId !== undefined) {
@@ -777,17 +811,48 @@ export async function mutateRoomQueueItem(
     const chosenTrack = toQueueItem(targetRow).track;
     const nextAttemptId = sanitizeAttemptId(rawAttemptId) ?? randomUUID();
     await db.from("videok_room_queue").delete().eq("id", targetRow.id);
+
+    const roomUpdate: Record<string, unknown> = {
+      current_track: chosenTrack,
+      current_track_added_by_member_id: targetRow.added_by_member_id,
+      current_track_added_by_name: targetRow.added_by_name,
+      current_playback_state: "ready",
+      current_attempt_id: nextAttemptId,
+      pending_score_attempt_id: null,
+      pending_score_result: null,
+      version: room.version + 1,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (sanitizeMicMode(room.mic_mode) === "automatic") {
+      let nextMicMemberId: number | null = null;
+      let nextMicName: string | null = null;
+      if (targetRow.added_by_member_id !== null) {
+        const { data: pickerData } = await db
+          .from("videok_room_members")
+          .select("id, display_name, role")
+          .eq("id", targetRow.added_by_member_id)
+          .eq("room_id", room.id)
+          .is("revoked_at", null)
+          .maybeSingle();
+
+        const picker = pickerData as {
+          id: number;
+          display_name: string;
+          role: "host" | "guest";
+        } | null;
+        if (picker && picker.role === "guest") {
+          nextMicMemberId = picker.id;
+          nextMicName = picker.display_name;
+        }
+      }
+      roomUpdate.active_mic_member_id = nextMicMemberId;
+      roomUpdate.active_mic_name = nextMicName;
+    }
+
     const { data: updatedRoom, error: upErr } = await db
       .from("videok_rooms")
-      .update({
-        current_track: chosenTrack,
-        current_playback_state: "ready",
-        current_attempt_id: nextAttemptId,
-        pending_score_attempt_id: null,
-        pending_score_result: null,
-        version: room.version + 1,
-        updated_at: new Date().toISOString(),
-      })
+      .update(roomUpdate)
       .eq("id", room.id)
       .select("*")
       .single();

@@ -2,16 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { Check, Copy, Lock, RefreshCw, Trash2, Unlock, UserMinus, X } from "lucide-react";
-import type { RoomMember } from "@/lib/types";
+import type { RoomMember, RoomMicMode } from "@/lib/types";
 
 interface RoomSettingsModalProps {
   roomName: string;
   inviteUrl: string;
   isLocked: boolean;
+  micMode: RoomMicMode;
   members: RoomMember[];
   activeMicMemberId?: number | null;
   busy: boolean;
   onToggleLock: () => void;
+  onChangeMicMode: (mode: RoomMicMode) => void;
   onRotateLink: () => void;
   onUnlinkMic?: () => void;
   onRemoveMember: (memberId: number) => void;
@@ -23,10 +25,12 @@ export function RoomSettingsModal({
   roomName,
   inviteUrl,
   isLocked,
+  micMode,
   members,
   activeMicMemberId = null,
   busy,
   onToggleLock,
+  onChangeMicMode,
   onRotateLink,
   onUnlinkMic,
   onRemoveMember,
@@ -124,6 +128,43 @@ export function RoomSettingsModal({
               )}
             </button>
           </div>
+        </div>
+
+        <div className="dialog-section">
+          <div className="dialog-section-head">
+            <span>Mic config</span>
+          </div>
+          <div
+            className="mic-mode-grid"
+            role="radiogroup"
+            aria-label="Mic config"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={micMode === "automatic"}
+              disabled={busy}
+              className={`mic-mode-option ${micMode === "automatic" ? "mic-mode-option--active" : ""}`}
+              onClick={() => onChangeMicMode("automatic")}
+            >
+              Automatic
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={micMode === "manual"}
+              disabled={busy}
+              className={`mic-mode-option ${micMode === "manual" ? "mic-mode-option--active" : ""}`}
+              onClick={() => onChangeMicMode("manual")}
+            >
+              Manual
+            </button>
+          </div>
+          <p className="dialog-subcopy">
+            {micMode === "automatic"
+              ? "Automatically passes the mic to whoever queued the next song."
+              : "Host or guests manually tap Use as Mic whenever they want."}
+          </p>
         </div>
 
         <div className="dialog-section">

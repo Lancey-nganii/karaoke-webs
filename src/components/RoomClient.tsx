@@ -33,6 +33,7 @@ import {
 import type {
   KaraokeTrack,
   RoomMember,
+  RoomMicMode,
   RoomPlaybackState,
   RoomQueueItem,
   RoomStateResponse,
@@ -123,12 +124,14 @@ export function RoomClient({
   const [scoreResult, setScoreResult] = useState<ScoreResult | null>(null);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   const [waitingForRemoteScore, setWaitingForRemoteScore] = useState(false);
+  const [guestAutoMicNeedsTap, setGuestAutoMicNeedsTap] = useState(false);
   const [micActionBusy, setMicActionBusy] = useState(false);
   const [micStatus, setMicStatus] = useState<MicStatus>("idle");
   const [micMessage, setMicMessage] = useState<string | null>(null);
 
   const micControllerRef = useRef<MicController | null>(null);
   const guestMicControllerRef = useRef<MicController | null>(null);
+  const guestMicPrewarmedRef = useRef(false);
   const scorerRef = useRef<KaraokeTakeScorer | null>(null);
   const remoteScorerRef = useRef<KaraokeTakeScorer | null>(null);
   const remoteClockSecRef = useRef(0);
@@ -160,10 +163,19 @@ export function RoomClient({
   const currentTrackRef = useRef<KaraokeTrack | null>(null);
   currentTrackRef.current = room?.currentTrack ?? null;
   const isHost = me?.role === "host";
+  const micMode: RoomMicMode = room?.micMode ?? "manual";
+  const currentTrackAddedByName = room?.currentTrackAddedByName ?? null;
+  const nextUpPickedByName = queue[0]?.addedByName ?? null;
   const activeMicMemberId = room?.activeMicMemberId ?? null;
   const activeMicName = room?.activeMicName ?? null;
   const isUsingRemoteMic = Boolean(activeMicMemberId !== null);
   const isMyPhoneMic = Boolean(!isHost && me && activeMicMemberId === me.id);
+  const isNextQueuedByMe = Boolean(
+    !isHost &&
+      me &&
+      micMode === "automatic" &&
+      queue[0]?.addedByMemberId === me.id,
+  );
 
   const isUsingRemoteMicRef = useRef(isUsingRemoteMic);
   isUsingRemoteMicRef.current = isUsingRemoteMic;
@@ -304,7 +316,7 @@ export function RoomClient({
         const nearEnd = dur > 0 && remoteClockSecRef.current >= dur - 12;
         return nearEnd ? 400 : 1000;
       }
-      if (isUsingRemoteMic || isMyPhoneMic) {
+      if (isUsingRemoteMic || isMyPhoneMic || isNextQueuedByMe) {
         return 1000;
       }
       return 2500;
@@ -348,6 +360,7 @@ export function RoomClient({
     isHost,
     isUsingRemoteMic,
     isMyPhoneMic,
+    isNextQueuedByMe,
     waitingForRemoteScore,
     fetchRoomState,
   ]);
@@ -489,12 +502,63 @@ export function RoomClient({
     return controller;
   }, [code, applySnapshot]);
 
-  // Stop guest mic cleanly when unlinked or on unmount.
-  useEffect(() => {
-    if (!isMyPhoneMic) {
-      releaseGuestMicLocal();
+  const prewarmGuestMicPermission = useCallback(() => {
+    if (
+      isHost ||
+      guestMicPrewarmedRef.current ||
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
     }
-  }, [isMyPhoneMic, releaseGuestMicLocal]);
+    guestMicPrewarmedRef.current = true;
+    void navigator.mediaDevices
+      .getUserMedia({ audio: true, video: false })
+      .then((stream) => {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+      })
+      .catch(() => {
+        guestMicPrewarmedRef.current = false;
+      });
+  }, [isHost]);
+
+  // Auto-activate guest mic when automatic mic passing hands the turn to this phone.
+  useEffect(() => {
+    if (isHost) {
+      return;
+    }
+    if (!isMyPhoneMic) {
+      setGuestAutoMicNeedsTap(false);
+      releaseGuestMicLocal();
+      return;
+    }
+
+    let cancelled = false;
+    if (guestMicControllerRef.current?.isActive()) {
+      guestMicControllerRef.current.resumeContext();
+      setGuestAutoMicNeedsTap(false);
+      return;
+    }
+
+    const controller = ensureGuestMicController();
+    void controller.ensureStarted().then((ok) => {
+      if (cancelled || !isMyPhoneMicRef.current) {
+        return;
+      }
+      if (ok) {
+        controller.resumeContext();
+        setGuestAutoMicNeedsTap(false);
+      } else {
+        setGuestAutoMicNeedsTap(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isHost, isMyPhoneMic, ensureGuestMicController, releaseGuestMicLocal]);
 
   useEffect(() => {
     return () => {
@@ -642,6 +706,7 @@ export function RoomClient({
     async (patch: {
       isLocked?: boolean;
       rotateInvite?: boolean;
+      micMode?: RoomMicMode;
       currentTrack?: KaraokeTrack | null;
       currentAttemptId?: string | null;
       currentPlaybackState?: RoomPlaybackState;
@@ -840,10 +905,12 @@ export function RoomClient({
         return;
       }
       unlockCelebrationAudio();
-      const remoteActive = isUsingRemoteMicRef.current;
+      const isAutoMode = room?.micMode === "automatic";
+      const nextRemoteActive = isAutoMode ? false : isUsingRemoteMicRef.current;
+      isUsingRemoteMicRef.current = nextRemoteActive;
       const micAlreadyActive =
-        remoteActive || Boolean(micControllerRef.current?.isActive());
-      if (!remoteActive && micAlreadyActive) {
+        nextRemoteActive || Boolean(micControllerRef.current?.isActive());
+      if (!nextRemoteActive && micAlreadyActive) {
         micControllerRef.current?.resumeContext();
       }
       const micPromise = micAlreadyActive
@@ -859,10 +926,15 @@ export function RoomClient({
           ? {
               ...prev,
               currentTrack: track,
+              currentTrackAddedByMemberId: me?.id ?? null,
+              currentTrackAddedByName: me?.displayName ?? null,
               currentAttemptId: nextAttemptId,
               currentPlaybackState: "ready",
               pendingScoreAttemptId: null,
               pendingScoreResult: null,
+              ...(isAutoMode
+                ? { activeMicMemberId: null, activeMicName: null }
+                : {}),
             }
           : prev,
       );
@@ -900,7 +972,7 @@ export function RoomClient({
         setHasChosenMode(true);
       }
     },
-    [isHost, syncHostPatch],
+    [isHost, me?.id, me?.displayName, room?.micMode, syncHostPatch],
   );
 
   const handleJoinSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1014,6 +1086,10 @@ export function RoomClient({
         return;
       }
 
+      if (micMode === "automatic") {
+        prewarmGuestMicPermission();
+      }
+
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(code)}/queue`,
         {
@@ -1071,6 +1147,8 @@ export function RoomClient({
       const data = (await res.json()) as RoomStateResponse;
       if (data.status === "ok" && data.room.currentTrack) {
         const nextTrack = data.room.currentTrack;
+        const nextRemoteActive = data.room.activeMicMemberId !== null;
+        isUsingRemoteMicRef.current = nextRemoteActive;
         const resolvedAttempt = data.room.currentAttemptId || nextAttemptId;
         finalizedAttemptRef.current = null;
         activeAttemptRef.current = resolvedAttempt;
@@ -1095,7 +1173,7 @@ export function RoomClient({
         applySnapshot(data);
         if (withCountdown) {
           setNextCountdown(3);
-        } else if (isUsingRemoteMicRef.current) {
+        } else if (nextRemoteActive) {
           setNextCountdown(null);
           setHasChosenMode(true);
         } else {
@@ -1104,7 +1182,11 @@ export function RoomClient({
             micControllerRef.current.resumeContext();
             setHasChosenMode(true);
           } else {
-            const ok = await (micPromise ?? Promise.resolve(false));
+            const ok = await (
+              micPromise ??
+              micControllerRef.current?.ensureStarted() ??
+              Promise.resolve(false)
+            );
             if (activeAttemptRef.current === resolvedAttempt && ok) {
               micControllerRef.current?.resumeContext();
               setHasChosenMode(true);
@@ -1176,6 +1258,10 @@ export function RoomClient({
     }
     setRoomBusy(true);
     try {
+      if (micMode === "automatic") {
+        prewarmGuestMicPermission();
+      }
+
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(code)}/queue`,
         { method: "DELETE" },
@@ -1584,7 +1670,8 @@ export function RoomClient({
             <span className="room-live-dot" aria-hidden="true" />
             <h1 className="room-topbar-title">{room.name}</h1>
             <span className="room-topbar-count tabular">
-              {members.length} {members.length === 1 ? "person" : "people"}
+              {members.length} {members.length === 1 ? "person" : "people"} ·{" "}
+              {micMode === "automatic" ? "Auto mic" : "Manual mic"}
             </span>
           </div>
 
@@ -1736,6 +1823,36 @@ export function RoomClient({
             </div>
           )}
 
+        {!isHost && isMyPhoneMic && guestAutoMicNeedsTap && (
+          <div className="notice-bar" role="status">
+            <span className="notice-lead">
+              <Mic size={16} aria-hidden="true" />
+              <span>
+                It&apos;s your turn to sing! Tap to turn on your phone mic.
+              </span>
+            </span>
+            <div className="notice-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  unlockCelebrationAudio();
+                  const controller = ensureGuestMicController();
+                  void controller.ensureStarted().then((ok) => {
+                    if (ok) {
+                      controller.resumeContext();
+                      setGuestAutoMicNeedsTap(false);
+                    }
+                  });
+                }}
+              >
+                <Mic size={15} aria-hidden="true" />
+                <span>Turn On Mic</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {searchFeedback && (
           <div
             className={`notice-bar ${searchFeedback.isError ? "notice-bar--error" : ""}`}
@@ -1758,6 +1875,7 @@ export function RoomClient({
             micStatus={micStatus}
             micMessage={micMessage}
             remoteMicName={activeMicName}
+            pickedByName={currentTrackAddedByName}
             remoteMicHint="No microphone on this device. Enable your mic, or join on a phone and tap Use as Mic."
             onUnlinkRemoteMic={
               isUsingRemoteMic
@@ -1781,7 +1899,10 @@ export function RoomClient({
             }
             viewportOverlay={
               nextCountdown !== null ? (
-                <UpNextCountdown secondsLeft={nextCountdown} />
+                <UpNextCountdown
+                  secondsLeft={nextCountdown}
+                  pickedByName={currentTrackAddedByName ?? nextUpPickedByName}
+                />
               ) : waitingForRemoteScore ? (
                 <div
                   className="viewport-countdown"
@@ -1873,7 +1994,11 @@ export function RoomClient({
               </h2>
               <p className="song-meta">
                 {currentTrack
-                  ? `${currentTrack.artist} · Playing on host screen`
+                  ? `${currentTrack.artist} · ${
+                      currentTrackAddedByName
+                        ? `Picked by ${currentTrackAddedByName}`
+                        : "Playing on host screen"
+                    }`
                   : "Search below to add a song to Up Next."}
               </p>
             </div>
@@ -1983,12 +2108,21 @@ export function RoomClient({
           roomName={room.name}
           inviteUrl={inviteUrl}
           isLocked={room.isLocked}
+          micMode={micMode}
           members={members}
           activeMicMemberId={activeMicMemberId}
           busy={roomBusy || micActionBusy}
           onToggleLock={async () => {
             setRoomBusy(true);
             await syncHostPatch({ isLocked: !room.isLocked });
+            setRoomBusy(false);
+          }}
+          onChangeMicMode={async (nextMode) => {
+            if (nextMode === micMode) {
+              return;
+            }
+            setRoomBusy(true);
+            await syncHostPatch({ micMode: nextMode });
             setRoomBusy(false);
           }}
           onRotateLink={async () => {

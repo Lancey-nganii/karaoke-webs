@@ -11,16 +11,20 @@ import {
   ROOM_CODE_RE,
   safeTokenEqual,
 } from "@/lib/room-auth";
+import type { RoomRow } from "@/lib/room-store";
 import type { RoomMember, RoomSummary } from "@/lib/types";
 
-const mockRoomRow = {
+const mockRoomRow: RoomRow = {
   id: 1,
   code: "ABCD2345",
   name: "Living Room",
   invite_token: "secret_invite_token_123456",
   is_locked: false,
+  mic_mode: "manual",
   current_track: null,
-  current_playback_state: "idle" as const,
+  current_track_added_by_member_id: null,
+  current_track_added_by_name: null,
+  current_playback_state: "idle",
   last_score: null,
   last_score_title: null,
   active_mic_member_id: null,
@@ -58,6 +62,7 @@ const guestMember = {
 
 const mockStore = {
   isRoomsConfigured: vi.fn(() => true),
+  createRoom: vi.fn(),
   findActiveRoomByCode: vi.fn(async () => mockRoomRow),
   authenticateRoomMember: vi.fn(),
   loadRoomSnapshot: vi.fn(),
@@ -83,6 +88,8 @@ vi.mock("@/lib/room-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/room-store")>();
   return {
     ...actual,
+    createRoom: (...args: unknown[]) =>
+      mockStore.createRoom(...(args as [])),
     findActiveRoomByCode: (...args: unknown[]) =>
       mockStore.findActiveRoomByCode(...(args as [])),
     authenticateRoomMember: (...args: unknown[]) =>
@@ -123,6 +130,7 @@ vi.mock("@/lib/youtube-api", () => ({
   },
 }));
 
+import { POST as roomsPost } from "@/app/api/rooms/route";
 import {
   GET as roomGet,
   PATCH as roomPatch,
@@ -221,7 +229,10 @@ describe("Private room API authorization", () => {
         code: "ABCD2345",
         name: "Living Room",
         isLocked: false,
+        micMode: "manual",
         currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
         currentPlaybackState: "idle" as const,
         lastScore: null,
         lastScoreTitle: null,
@@ -363,7 +374,10 @@ describe("Private room API authorization", () => {
         code: "ABCD2345",
         name: "Living Room",
         isLocked: false,
+        micMode: "manual",
         currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
         currentPlaybackState: "idle" as const,
         lastScore: null,
         lastScoreTitle: null,
@@ -498,7 +512,10 @@ describe("Private room API authorization", () => {
         code: "ABCD2345",
         name: "Living Room",
         isLocked: false,
+        micMode: "manual",
         currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
         currentPlaybackState: "ended",
         lastScore: 88,
         lastScoreTitle: "Sample",
@@ -568,7 +585,10 @@ describe("Private room API authorization", () => {
         code: "ABCD2345",
         name: "Living Room",
         isLocked: false,
+        micMode: "manual",
         currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
         currentPlaybackState: "ended",
         lastScore: 88,
         lastScoreTitle: "Sample",
@@ -632,7 +652,10 @@ describe("Private room API authorization", () => {
         code: "ABCD2345",
         name: "Living Room",
         isLocked: false,
+        micMode: "manual",
         currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
         currentPlaybackState: "playing",
         lastScore: null,
         lastScoreTitle: null,
@@ -690,5 +713,271 @@ describe("Private room API authorization", () => {
       undefined,
       false,
     );
+  });
+
+  it("forwards micMode on POST /api/rooms and host PATCH /api/rooms/[code]", async () => {
+    mockStore.createRoom.mockResolvedValueOnce({
+      room: { ...mockRoomRow, mic_mode: "automatic" },
+      host: hostMember,
+      rawMemberToken: "host_raw_tok",
+      snapshot: {
+        status: "ok",
+        room: {
+          code: "ABCD2345",
+          name: "Living Room",
+          isLocked: false,
+          micMode: "automatic",
+          currentTrack: null,
+          currentTrackAddedByMemberId: null,
+          currentTrackAddedByName: null,
+          currentPlaybackState: "idle",
+          lastScore: null,
+          lastScoreTitle: null,
+          activeMicMemberId: null,
+          activeMicName: null,
+          currentAttemptId: null,
+          pendingScoreAttemptId: null,
+          pendingScoreResult: null,
+          version: 1,
+          expiresAt: mockRoomRow.expires_at,
+        },
+        inviteToken: mockRoomRow.invite_token,
+        me: {
+          id: 10,
+          displayName: "Host",
+          role: "host",
+          joinedAt: hostMember.joined_at,
+        },
+        members: [],
+        queue: [],
+      },
+    });
+
+    const createRes = await roomsPost(
+      new Request("http://localhost/api/rooms", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "10.2.2.2",
+        },
+        body: JSON.stringify({
+          roomName: "Living Room",
+          hostName: "Host",
+          micMode: "automatic",
+        }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    expect((await createRes.json()).room.micMode).toBe("automatic");
+    expect(mockStore.createRoom).toHaveBeenCalledWith({
+      roomName: "Living Room",
+      hostName: "Host",
+      micMode: "automatic",
+    });
+
+    mockStore.authenticateRoomMember.mockResolvedValue({
+      status: "active",
+      member: hostMember,
+    });
+    mockStore.updateRoomHost.mockResolvedValueOnce({
+      status: "ok",
+      room: {
+        code: "ABCD2345",
+        name: "Living Room",
+        isLocked: false,
+        micMode: "automatic",
+        currentTrack: null,
+        currentTrackAddedByMemberId: null,
+        currentTrackAddedByName: null,
+        currentPlaybackState: "idle",
+        lastScore: null,
+        lastScoreTitle: null,
+        activeMicMemberId: null,
+        activeMicName: null,
+        currentAttemptId: null,
+        pendingScoreAttemptId: null,
+        pendingScoreResult: null,
+        version: 3,
+        expiresAt: mockRoomRow.expires_at,
+      },
+      inviteToken: mockRoomRow.invite_token,
+      me: {
+        id: 10,
+        displayName: "Host",
+        role: "host",
+        joinedAt: hostMember.joined_at,
+      },
+      members: [],
+      queue: [],
+    });
+
+    const patchRes = await roomPatch(
+      new Request("http://localhost/api/rooms/ABCD2345", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `${getRoomCookieName("ABCD2345")}=host_tok`,
+        },
+        body: JSON.stringify({ micMode: "automatic" }),
+      }),
+      { params: Promise.resolve({ code: "ABCD2345" }) },
+    );
+    expect(patchRes.status).toBe(200);
+    expect((await patchRes.json()).room.micMode).toBe("automatic");
+    expect(mockStore.updateRoomHost).toHaveBeenCalledWith(
+      mockRoomRow,
+      hostMember,
+      { micMode: "automatic" },
+    );
+  });
+
+  it("tracks song picker attribution and passes mic automatically in automatic mode only", async () => {
+    const { mutateRoomQueueItem: realMutateRoomQueueItem } =
+      await vi.importActual<typeof import("@/lib/room-store")>(
+        "@/lib/room-store",
+      );
+
+    const makeQueueRow = (
+      id: number,
+      memberId: number | null,
+      addedByName: string,
+    ) => ({
+      id,
+      room_id: 1,
+      video_id: "dQw4w9WgXcQ",
+      title: "Sample Karaoke",
+      artist: "Sample Artist",
+      channel_id: "ch_1",
+      channel_title: "Karaoke Channel",
+      duration_sec: 180,
+      thumbnail_url: "",
+      trusted_channel: true,
+      added_by_member_id: memberId,
+      added_by_name: addedByName,
+      position: 1,
+      created_at: "2026-12-08T00:00:00.000Z",
+    });
+
+    const createStubDb = (
+      baseRoom: RoomRow,
+      queueRows: ReturnType<typeof makeQueueRow>[],
+      pickerRow: { id: number; display_name: string; role: "host" | "guest" } | null,
+    ) => {
+      const capturedUpdates: Array<Record<string, unknown>> = [];
+      const db = {
+        from(table: string) {
+          if (table === "videok_room_queue") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  order: () => ({
+                    order: async () => ({ data: queueRows, error: null }),
+                  }),
+                }),
+              }),
+              delete: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          }
+          if (table === "videok_room_members") {
+            const chain = {
+              eq: () => chain,
+              is: () => chain,
+              order: async () => ({ data: [hostMember, guestMember], error: null }),
+              maybeSingle: async () => ({ data: pickerRow, error: null }),
+            };
+            return { select: () => chain };
+          }
+          if (table === "videok_rooms") {
+            return {
+              update: (payload: Record<string, unknown>) => {
+                capturedUpdates.push(payload);
+                return {
+                  eq: () => ({
+                    select: () => ({
+                      single: async () => ({
+                        data: { ...baseRoom, ...payload },
+                        error: null,
+                      }),
+                    }),
+                  }),
+                };
+              },
+            };
+          }
+          throw new Error(`Unexpected table ${table}`);
+        },
+      };
+      return {
+        db: db as unknown as Parameters<typeof realMutateRoomQueueItem>[4],
+        capturedUpdates,
+      };
+    };
+
+    // 1) Automatic mode + guest-picked track -> passes active mic to Alex & sets picker
+    const autoGuest = createStubDb(
+      { ...mockRoomRow, mic_mode: "automatic" },
+      [makeQueueRow(101, 20, "Alex")],
+      { id: 20, display_name: "Alex", role: "guest" },
+    );
+    const autoGuestSnap = await realMutateRoomQueueItem(
+      { ...mockRoomRow, mic_mode: "automatic" },
+      101,
+      "play_now",
+      hostMember,
+      autoGuest.db,
+      "att_auto_guest",
+    );
+    expect(autoGuestSnap.room.activeMicMemberId).toBe(20);
+    expect(autoGuestSnap.room.activeMicName).toBe("Alex");
+    expect(autoGuestSnap.room.currentTrackAddedByMemberId).toBe(20);
+    expect(autoGuestSnap.room.currentTrackAddedByName).toBe("Alex");
+
+    // 2) Automatic mode + host-picked track -> returns mic to host device (null)
+    const autoHost = createStubDb(
+      {
+        ...mockRoomRow,
+        mic_mode: "automatic",
+        active_mic_member_id: 20,
+        active_mic_name: "Alex",
+      },
+      [makeQueueRow(102, 10, "Host")],
+      { id: 10, display_name: "Host", role: "host" },
+    );
+    const autoHostSnap = await realMutateRoomQueueItem(
+      {
+        ...mockRoomRow,
+        mic_mode: "automatic",
+        active_mic_member_id: 20,
+        active_mic_name: "Alex",
+      },
+      102,
+      "play_now",
+      hostMember,
+      autoHost.db,
+      "att_auto_host",
+    );
+    expect(autoHostSnap.room.activeMicMemberId).toBeNull();
+    expect(autoHostSnap.room.activeMicName).toBeNull();
+    expect(autoHostSnap.room.currentTrackAddedByMemberId).toBe(10);
+    expect(autoHostSnap.room.currentTrackAddedByName).toBe("Host");
+
+    // 3) Manual mode + guest-picked track -> sets picker, keeps current active mic untouched
+    const manualGuest = createStubDb(
+      { ...mockRoomRow, mic_mode: "manual" },
+      [makeQueueRow(103, 20, "Alex")],
+      { id: 20, display_name: "Alex", role: "guest" },
+    );
+    const manualGuestSnap = await realMutateRoomQueueItem(
+      { ...mockRoomRow, mic_mode: "manual" },
+      103,
+      "play_now",
+      hostMember,
+      manualGuest.db,
+      "att_manual_guest",
+    );
+    expect(manualGuestSnap.room.currentTrackAddedByName).toBe("Alex");
+    expect(manualGuest.capturedUpdates[0]).not.toHaveProperty("active_mic_member_id");
   });
 });
